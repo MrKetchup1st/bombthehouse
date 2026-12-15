@@ -9,16 +9,19 @@
   // Constants
   // -------------------------------------------------------------------------
 
-  const COLS = 24;
+  const COLS = 44;
   const ROWS = 18;
   const TILE = 40;
   const W = COLS * TILE;
   const H = ROWS * TILE;
-  // The world is 960x720, but the camera shows only a 640x480 slice of it so
-  // the worker and the tunnel stay large and readable on every screen size.
+  // The canvas backing store is fixed at 960x720 (see index.html). The camera
+  // shows only a 640x480 slice of the wider world so the worker and the tunnel
+  // stay large and readable while the map stretches sideways.
+  const SCREEN_W = 960;
+  const SCREEN_H = 720;
   const ZOOM = 1.5;
-  const VIEW_W = W / ZOOM;
-  const VIEW_H = H / ZOOM;
+  const VIEW_W = SCREEN_W / ZOOM;
+  const VIEW_H = SCREEN_H / ZOOM;
   const CAMERA_LEFT_BIAS = 14;
   const SKY_H = 120;
   const GROUND_ROW = 3;
@@ -465,6 +468,8 @@
     const floors = base.floors;
     const seed = (Math.imul(number, 2654435761) ^ 0x9E3779B9) >>> 0;
     const rng = mulberry32(seed);
+    // The long map gets proportionally more rock and a little extra loot.
+    const widthBonus = Math.max(0, Math.round((COLS - 24) / 12));
 
     const style = Object.assign({}, base);
     const name = cycle > 0 ? `${base.name} — Mark ${roman(cycle + 1)}` : base.name;
@@ -493,7 +498,7 @@
     for (const t of targets) tiles[t.y][t.x] = 'weak';
 
     // Rocks: placed in small clusters, accepted only if every weak spot stays reachable.
-    const rockBudget = Math.min(34, 9 + number * 3 + cycle * 3);
+    const rockBudget = Math.min(64, Math.round((9 + number * 3 + cycle * 3) * (COLS / 24)));
     let placedRocks = 0;
     let attempts = 0;
 
@@ -551,8 +556,11 @@
       }
     }
     shuffle(lootCandidates, rng);
-    const goldCount = Math.min(lootCandidates.length, 3 + targetCount);
-    const gemCount = Math.min(lootCandidates.length - goldCount, Math.min(3, 1 + Math.floor((number - 1) / 3)));
+    const goldCount = Math.min(lootCandidates.length, 3 + targetCount + widthBonus);
+    const gemCount = Math.min(
+      lootCandidates.length - goldCount,
+      Math.min(4, 1 + Math.floor((number - 1) / 3) + (widthBonus >= 2 ? 1 : 0))
+    );
     let cursor = 0;
     for (let i = 0; i < goldCount; i++) {
       const [x, y] = lootCandidates[cursor++];
@@ -1374,7 +1382,8 @@
   // Sky, landscape and house drawing
   // -------------------------------------------------------------------------
 
-  const STARS = Array.from({ length: 34 }, (_, i) => ({
+  const STAR_COUNT = Math.max(34, Math.round((34 * W) / 960));
+  const STARS = Array.from({ length: STAR_COUNT }, (_, i) => ({
     x: hash2(i, 11, 3) * W,
     y: 4 + hash2(i, 23, 5) * 52,
     size: 0.6 + hash2(i, 31, 7) * 1.4,
@@ -1385,8 +1394,12 @@
 
   const CLOUDS = [
     { x: 60, y: 25, w: 74, speed: 4.2, alpha: 0.15 },
-    { x: 420, y: 17, w: 98, speed: 3.0, alpha: 0.11 },
-    { x: 720, y: 40, w: 62, speed: 5.2, alpha: 0.13 },
+    { x: 300, y: 16, w: 62, speed: 3.4, alpha: 0.11 },
+    { x: 560, y: 38, w: 88, speed: 4.8, alpha: 0.13 },
+    { x: 850, y: 22, w: 78, speed: 3.2, alpha: 0.14 },
+    { x: 1120, y: 36, w: 95, speed: 5.0, alpha: 0.12 },
+    { x: 1380, y: 18, w: 72, speed: 3.8, alpha: 0.14 },
+    { x: 1610, y: 32, w: 82, speed: 4.3, alpha: 0.12 },
   ];
 
   function drawCloud(x, y, w, alpha) {
@@ -1417,7 +1430,7 @@
       ctx.fill();
     }
 
-    const sunX = W * 0.2;
+    const sunX = W * 0.33;
     const sunY = 88;
     const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 130);
     glow.addColorStop(0, 'rgba(255, 205, 130, 0.3)');
@@ -1439,28 +1452,21 @@
       drawCloud(x, cloud.y, cloud.w, cloud.alpha);
     }
 
-    // Layered dusk hills.
-    ctx.fillStyle = '#2c384d';
-    ctx.beginPath();
-    ctx.moveTo(0, SKY_H);
-    ctx.lineTo(0, 112);
-    ctx.quadraticCurveTo(130, 72, 270, 100);
-    ctx.quadraticCurveTo(455, 132, 610, 96);
-    ctx.quadraticCurveTo(790, 58, 960, 98);
-    ctx.lineTo(W, SKY_H);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#1e2a3c';
-    ctx.beginPath();
-    ctx.moveTo(0, SKY_H);
-    ctx.lineTo(0, 116);
-    ctx.quadraticCurveTo(220, 92, 360, 110);
-    ctx.quadraticCurveTo(600, 128, 760, 108);
-    ctx.quadraticCurveTo(870, 96, 960, 112);
-    ctx.lineTo(W, SKY_H);
-    ctx.closePath();
-    ctx.fill();
+    // Layered dusk hills running the full length of the neighborhood.
+    const drawHillLayer = (fill, base, amp1, freq1, phase1, amp2, freq2, phase2) => {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(0, SKY_H);
+      ctx.lineTo(0, base - amp1 * Math.sin(phase1) - amp2 * Math.sin(phase2));
+      for (let x = 12; x <= W; x += 12) {
+        ctx.lineTo(x, base - amp1 * Math.sin(x * freq1 + phase1) - amp2 * Math.sin(x * freq2 + phase2));
+      }
+      ctx.lineTo(W, SKY_H);
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawHillLayer('#2c384d', 100, 15, 0.0100, 0.4, 6, 0.031, 1.2);
+    drawHillLayer('#1e2a3c', 111, 9, 0.0140, 2.1, 4, 0.043, 0.3);
   }
 
   function drawTree(cx, groundY, scale, t, flip) {
@@ -1559,8 +1565,18 @@
     ctx.moveTo(-bw / 2 + 10.5, by + 7);
     ctx.lineTo(-bw / 2 + 13, by + 4.6);
     ctx.stroke();
-    fillRoundRect(ctx, -bw / 2 + 18, by + 5, 17, 3, 1.5, '#4a3520');
-    fillRoundRect(ctx, -bw / 2 + 18, by + 11, 12, 3, 1.5, '#4a3520');
+    // Direction arrow pointing toward the house.
+    ctx.strokeStyle = '#4a3520';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-bw / 2 + 19, by + 9.5);
+    ctx.lineTo(-bw / 2 + 33, by + 9.5);
+    ctx.moveTo(-bw / 2 + 28, by + 5.2);
+    ctx.lineTo(-bw / 2 + 33, by + 9.5);
+    ctx.lineTo(-bw / 2 + 28, by + 13.8);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -1587,10 +1603,21 @@
     ctx.restore();
   }
 
+  const TREE_SPOTS = [
+    { x: 150, scale: 1.00, flip: false },
+    { x: 350, scale: 0.86, flip: true },
+    { x: 545, scale: 0.95, flip: false },
+    { x: 1105, scale: 0.95, flip: true },
+    { x: 1300, scale: 0.86, flip: false },
+    { x: 1500, scale: 1.00, flip: true },
+    { x: 1690, scale: 0.90, flip: false },
+  ];
+
   function drawSurfaceDecor(t) {
     if (!currentLevel) return;
-    drawTree(156, SKY_H + 2, 1, t, false);
-    drawTree(W - 76, SKY_H + 2, 0.82, t, true);
+    for (const spot of TREE_SPOTS) {
+      drawTree(spot.x, SKY_H + 2, spot.scale, t, spot.flip);
+    }
     drawSiteSign(t);
     drawBush(currentLevel.houseX0 - 7, SKY_H, 0.9, t);
     drawBush(currentLevel.houseX1 + 7, SKY_H, 0.9, t);
@@ -2758,7 +2785,7 @@
     const shakeY = shakeAmount > 0.1 ? Math.cos(t * 83) * shakeAmount * 0.75 : 0;
 
     ctx.save();
-    ctx.clearRect(0, 0, W, H);
+    ctx.clearRect(0, 0, SCREEN_W, SCREEN_H);
     ctx.scale(ZOOM, ZOOM);
     ctx.translate(-camX + shakeX, -camY + shakeY);
 
@@ -2781,16 +2808,64 @@
       ctx.save();
       ctx.globalAlpha = clamp(flash, 0, 1) * 0.85;
       ctx.fillStyle = '#fff3d6';
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
       ctx.restore();
     }
 
     // Soft vignette to frame the scene.
-    const vignette = ctx.createRadialGradient(W / 2, H * 0.48, H * 0.3, W / 2, H * 0.5, H * 0.82);
+    const vignette = ctx.createRadialGradient(
+      SCREEN_W / 2, SCREEN_H * 0.48, SCREEN_H * 0.3,
+      SCREEN_W / 2, SCREEN_H * 0.5, SCREEN_H * 0.82
+    );
     vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
     vignette.addColorStop(1, 'rgba(0, 0, 0, 0.3)');
     ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+
+    drawHousePointer();
+  }
+
+  function drawHousePointer() {
+    if (!currentLevel || currentLevel.houseDestroyed || state !== 'playing') return;
+    const houseCenter = currentLevel.meta.midX;
+    const leftEdge = camX + 80;
+    const rightEdge = camX + VIEW_W - 80;
+    if (houseCenter >= leftEdge && houseCenter <= rightEdge) return;
+
+    const toRight = houseCenter > rightEdge;
+    const dir = toRight ? 1 : -1;
+    const label = 'HOUSE';
+    ctx.save();
+    ctx.font = `800 12px ${FONT_BODY}`;
+    const tw = ctx.measureText(label).width;
+    const w = tw + 48;
+    const h = 28;
+    const x = toRight ? SCREEN_W - w - 16 : 16;
+    const y = 16;
+
+    fillRoundRect(ctx, x + 1, y + 2.5, w, h, 14, 'rgba(0, 0, 0, 0.32)');
+    fillRoundRect(ctx, x, y, w, h, 14, 'rgba(18, 12, 9, 0.92)');
+    ctx.strokeStyle = 'rgba(255, 138, 76, 0.55)';
+    ctx.lineWidth = 1.5;
+    roundRectPath(ctx, x, y, w, h, 14);
+    ctx.stroke();
+
+    const arrowX = toRight ? x + w - 18 : x + 18;
+    ctx.strokeStyle = '#ffb347';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(arrowX - dir * 5, y + h / 2 - 5);
+    ctx.lineTo(arrowX + dir, y + h / 2);
+    ctx.lineTo(arrowX - dir * 5, y + h / 2 + 5);
+    ctx.stroke();
+
+    ctx.fillStyle = '#f7e8d0';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, toRight ? x + 14 : x + 32, y + h / 2 + 0.5);
+    ctx.restore();
   }
 
   // -------------------------------------------------------------------------
@@ -2877,8 +2952,24 @@
     return { x: cellPX(gx), y: cellPX(gy), gx, gy };
   }
 
+  function houseFrameTarget() {
+    if (!currentLevel || !currentLevel.meta) return { x: 0, y: 0 };
+    return {
+      x: clamp(currentLevel.meta.midX - VIEW_W * 0.5, 0, W - VIEW_W),
+      y: 0,
+    };
+  }
+
   function cameraTarget() {
     if (!player) return { x: CAMERA_LEFT_BIAS, y: 0 };
+    if (currentLevel && currentLevel.meta) {
+      // The title screen shows off the house. Once the house falls, cut back to
+      // it so the collapse is never missed, even if the worker ran far away.
+      if (state === 'menu') return houseFrameTarget();
+      if (currentLevel.houseDestroyed && (state === 'exploding' || state === 'levelclear' || state === 'gameover')) {
+        return houseFrameTarget();
+      }
+    }
     const pp = playerPixel();
     return {
       x: clamp(pp.x - VIEW_W * 0.5, CAMERA_LEFT_BIAS, W - VIEW_W),
@@ -2997,9 +3088,7 @@
     } else if (currentLevel.houseDestroyed) {
       help = 'House demolished. Nothing left to charge.';
     } else if (plantedCount === 0) {
-      help = prefersTouchUi()
-        ? 'Stand on a glowing weak spot and tap Plant charge.'
-        : 'Stand on a glowing weak spot and press Space to plant a charge.';
+      help = 'Dig right toward the house — the glowing weak spots are under it.';
     } else if (plantedCount < currentLevel.targets.length) {
       help = `${plantedCount} of ${currentLevel.targets.length} charges planted. Keep digging.`;
     } else {
@@ -3154,6 +3243,7 @@
     housesDemolished = 0;
     loadLevelData(1, false);
     state = 'playing';
+    snapCamera();
     hideOverlay();
     clearInputs();
     updateHUD();
@@ -3161,7 +3251,7 @@
     refreshStanding();
     syncTouchControls();
     focusFrame();
-    showToast('House 01 — find the glowing weak spots and dig in.', 2500);
+    showToast('House 01 — head right and dig toward the house.', 2600);
   }
 
   function advanceLevel() {
@@ -3177,7 +3267,8 @@
     refreshStanding();
     syncTouchControls();
     focusFrame();
-    showToast(`House ${pad2(nextNumber)} — ${currentLevel.name}`, 2600);
+    snapCamera();
+    showToast(`House ${pad2(nextNumber)} — head right and dig toward the house.`, 2600);
   }
 
   function retryLevel() {
@@ -3549,6 +3640,7 @@
     }
 
     currentLevel.houseDestroyed = true;
+    snapCamera();
     spawnHousePieces();
 
     for (const target of currentLevel.targets) {
@@ -3916,6 +4008,10 @@
         return {
           state,
           level: currentLevel ? currentLevel.number : 0,
+          cols: COLS,
+          rows: ROWS,
+          worldW: W,
+          worldH: H,
           name: currentLevel ? currentLevel.name : '',
           player: player ? { cx: player.cx, cy: player.cy, moving: player.moving, facing: player.facing } : null,
           targets: currentLevel ? currentLevel.targets.map((t) => ({ x: t.x, y: t.y, planted: t.planted })) : [],

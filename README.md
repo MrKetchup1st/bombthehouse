@@ -19,12 +19,14 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 ## Features
 
 - **A zoomed-in, 1.5× follow camera** that keeps the digger, tunnels, and blast zones large and readable.
+- **A long 44-tile-wide neighborhood** — the house sits at the center of the map, so every charge means a real sideways trek. The menu frames the house; the play camera chases the worker from the entrance.
+- **A HOUSE pointer** at the edge of the screen whenever the house is off-camera, plus a right-pointing arrow on the entrance sign.
 - **An animated demolition worker** — hard hat, hi-vis vest, and shovel — drawn entirely at runtime.
 - **Dig anywhere** through grid-based soil with instant, tactile feedback.
 - **Eight house designs**, then Mark II, III… with wider layouts, more weak spots, and more rock.
 - **Rock, loot, and a ticking clock** — gold adds 2 seconds and 50 points; gems add 4 seconds and 150 points.
 - **Real fuse escape** — the final charge starts a 5.5-second fuse while red blast-zone tiles show exactly where not to stand.
-- **Houses fall apart** into tumbling roof and wall pieces with fireballs, smoke, sparks, screen shake, and dust.
+- **Houses fall apart** into tumbling roof and wall pieces with fireballs, smoke, sparks, screen shake, and dust. At detonation the camera cuts back to the house so you never miss the collapse — even if you legged it all the way to the entrance.
 - **Three nerves per house** — every attempt is a little negotiation with gravity and the clock.
 - **Keyboard and touch controls**, responsive from small phones up to large desktops.
 - **Synthesized sound** with Web Audio (no audio files) and a mute toggle that is remembered.
@@ -68,7 +70,7 @@ A few things worth knowing:
 | On-screen D-pad | Hold to dig (touch devices / narrow screens) |
 | On-screen **Plant charge** | Plant a charge while standing on a weak spot |
 
-The camera frames roughly 16×12 tiles at a time and eases toward the worker, so you always see the nearby tunnel in detail without having to steer the view yourself.
+The map runs 44 tiles from side to side. The camera frames roughly 16×12 tiles at a time and eases toward the worker, so you always see the nearby tunnel in detail without having to steer the view yourself. Head right from the entrance — the house is at the center, and a **HOUSE** pointer at the screen edge keeps it in view until the camera catches up.
 
 ## Run it locally
 
@@ -85,7 +87,8 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 ## How it works
 
 - **Rendering:** One HTML5 `<canvas>` at 960×720. Soil, rocks, tunnels, houses, the demolition worker, charges, and explosions are all drawn at runtime with Canvas 2D — the game has no sprite or image assets. Static terrain is pre-rendered to an offscreen canvas and repainted only when a tile changes.
-- **Camera:** The world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. Near the surface it keeps the house framed; deeper down it tracks the tunnel instead of showing the whole map at once.
+- **Camera:** The 44×18-tile world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. The title screen frames the house; during play, near the surface the camera keeps the house framed when it can, and deeper down it tracks the tunnel instead of showing the whole map at once. At detonation it cuts to the house for the collapse, and it stays there behind the level-clear overlay.
+- **Wide-map balance:** The generator adds more rock and a little extra loot for the 44-column world, while still checking by breadth-first search that every weak spot stays reachable.
 - **Houses:** Each house is pre-rendered to its own offscreen layer. On detonation that layer is sliced into source rectangles that become physics-driven debris.
 - **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. Weak spots are spread across the footprint and stepped down in depth. Rock clusters are accepted only if a breadth-first search confirms every weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.
