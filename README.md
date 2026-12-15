@@ -19,9 +19,9 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 ## Features
 
 - **A zoomed-in, 1.5× follow camera** that keeps the digger, tunnels, and blast zones large and readable.
-- **A 5,000-block-wide neighborhood** — the house waits at the far right end, nearly 5,000 blocks from the far-left entrance. The menu frames the house; the play camera chases the worker across the whole crossing.
+- **A 1,000-block-wide neighborhood** — the house waits at the far right end, nearly 1,000 blocks from the far-left entrance. The menu frames the house; the play camera chases the worker across the whole crossing.
 - **A HOUSE pointer** at the edge of the screen whenever the house is off-camera — it counts down the blocks remaining — plus a right-pointing arrow on the entrance sign.
-- **A scaled long-haul pace** — digging covers a block in a fraction of a second, so the 5,000-block crossing is a sprint rather than a marathon.
+- **Original digging pace** — digging a new block takes 0.135 seconds and retracing old tunnel takes 0.09 seconds, the same timings the game launched with.
 - **No level timer** — tunnel at your own pace; the only clock is the 5.5-second fuse after you plant the last charge.
 - **An animated demolition worker** — hard hat, hi-vis vest, and shovel — drawn entirely at runtime.
 - **Dig anywhere** through grid-based soil with instant, tactile feedback.
@@ -72,7 +72,7 @@ A few things worth knowing:
 | On-screen D-pad | Hold to dig (touch devices / narrow screens) |
 | On-screen **Plant charge** | Plant a charge while standing on a weak spot |
 
-The map runs 5,000 blocks from side to side. The camera frames roughly 16×12 blocks at a time and eases toward the worker, so you always see the nearby tunnel in detail without having to steer the view yourself. Head right from the entrance — the house is at the far end of the neighborhood, and a **HOUSE** pointer at the screen edge counts down the remaining blocks until the camera catches up.
+The map runs 1,000 blocks from side to side. The camera frames roughly 16×12 blocks at a time and eases toward the worker, so you always see the nearby tunnel in detail without having to steer the view yourself. Head right from the entrance — the house is at the far end of the neighborhood, and a **HOUSE** pointer at the screen edge counts down the remaining blocks until the camera catches up.
 
 ## Run it locally
 
@@ -88,15 +88,15 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 
 ## How it works
 
-- **Rendering:** One HTML5 `<canvas>` at 960×720. Soil, rocks, tunnels, houses, the demolition worker, charges, and explosions are all drawn at runtime with Canvas 2D — the game has no sprite or image assets. Terrain is rendered lazily into small 8×8-block offscreen chunks around the viewport and rebuilt only when a tile in that chunk changes, so the 5,000-block world never needs a 200,000-pixel canvas.
-- **Camera:** The 5,000×18-tile world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. The house sits at the far right end, with six blocks of open ground beyond it. The title screen frames the house; during play the camera chases the worker. At detonation it cuts to the house for the collapse, and it stays there behind the level-clear overlay.
+- **Rendering:** One HTML5 `<canvas>` at 960×720. Soil, rocks, tunnels, houses, the demolition worker, charges, and explosions are all drawn at runtime with Canvas 2D — the game has no sprite or image assets. Terrain is rendered lazily into small 8×8-block offscreen chunks around the viewport and rebuilt only when a tile in that chunk changes, so the 1,000-block world never needs a 40,000-pixel canvas.
+- **Camera:** The 1,000×18-tile world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. The house sits at the far right end, with six blocks of open ground beyond it. The title screen frames the house; during play the camera chases the worker. At detonation it cuts to the house for the collapse, and it stays there behind the level-clear overlay.
 - **Sky and scenery:** Stars, clouds, hills, and trees are generated for the visible span, so the same handful of drawing calls work at the entrance, at the house, or anywhere in between.
-- **Long-haul pacing:** Digging takes 0.02 seconds and walking through old tunnel 0.012 seconds per block — about 50 blocks a second while holding a direction. There is no level-wide time limit.
-- **Wide-map balance:** The rock budget scales with the 5,000-column world, and the finished rock layout is checked with a breadth-first search once per layout attempt so every weak spot stays reachable.
+- **Long-haul pacing:** Digging takes 0.135 seconds and walking through old tunnel 0.09 seconds per block — the original launch pace, about 7.4 new blocks a second. There is no level-wide time limit.
+- **Wide-map balance:** The rock budget scales with the 1,000-column world, and the finished rock layout is checked with a breadth-first search once per layout attempt so every weak spot stays reachable.
 - **Houses:** Each house is pre-rendered to its own small offscreen layer covering just the house. On detonation that layer is sliced into source rectangles that become physics-driven debris.
 - **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. Weak spots are spread across the footprint and stepped down in depth. The rock layout is validated with a breadth-first search so every weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.
-- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, fuse escapes, unsafe blasts, game over, timer-free play, level progression, and a full real-time 5,000-block crossing.
+- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, fuse escapes, unsafe blasts, game over, timer-free play, and 12-level progression.
 
 ### Project layout
 

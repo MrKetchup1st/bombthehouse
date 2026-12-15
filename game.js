@@ -9,14 +9,14 @@
   // Constants
   // -------------------------------------------------------------------------
 
-  const COLS = 5000;
+  const COLS = 1000;
   const ROWS = 18;
   const TILE = 40;
   const W = COLS * TILE;
   const H = ROWS * TILE;
   // The canvas backing store is fixed at 960x720 (see index.html). The camera
-  // shows only a 640x480 slice of the enormous world, so the worker and tunnel
-  // stay large and readable while the map runs for 5,000 blocks sideways.
+  // shows only a 640x480 slice of the long world, so the worker and tunnel
+  // stay large and readable while the map runs for 1,000 blocks sideways.
   const SCREEN_W = 960;
   const SCREEN_H = 720;
   const ZOOM = 1.5;
@@ -35,11 +35,11 @@
   const FUSE_TIME = 5.5;
   const BLAST_RADIUS = 4.25;
   const BLAST_RADIUS_PX = BLAST_RADIUS * TILE;
-  // Digging and walking are much quicker now that a level is 5,000 blocks wide.
-  const WALK_TIME = 0.012;
-  const DIG_TIME = 0.02;
+  // The original mole-era pace: 0.09s through old tunnel, 0.135s to dig a block.
+  const WALK_TIME = 0.09;
+  const DIG_TIME = 0.135;
   const EXPLOSION_DELAY = 2.35;
-  // Terrain is rendered lazily in small chunks instead of one 200,000px canvas.
+  // Terrain is rendered lazily in small chunks instead of one 40,000px canvas.
   const CHUNK_COLS = 8;
   const CHUNK_ROWS = 8;
   const CHUNK_W = CHUNK_COLS * TILE;
@@ -651,7 +651,7 @@
     layer.height = SKY_H + 8;
     const c = layer.getContext('2d');
     // Draw in normal world coordinates, but on a small canvas that only covers
-    // the house. A full-map canvas would be 200,000 pixels wide.
+    // the house. A full-map canvas would be 40,000 pixels wide.
     const layerOffsetX = x0 - pad;
     c.translate(-layerOffsetX, 0);
     const glowPoints = [];
@@ -1689,7 +1689,7 @@
   }
 
   // Trees are generated deterministically for the span around the camera, so
-  // the same spots appear at the same world x without storing 5,000 columns.
+  // the same spots appear at the same world x without storing 1,000 columns.
   const TREE_SPACING = 186;
 
   function drawSurfaceDecor(t) {
@@ -1789,7 +1789,7 @@
     if (!currentLevel || currentLevel.houseDestroyed || plantedCount === 0) return;
     const planted = currentLevel.targets.filter((target) => target.planted);
     if (!planted.length) return;
-    // Only cells near a planted charge can be red; never scan all 5,000 columns.
+    // Only cells near a planted charge can be red; never scan all 1,000 columns.
     let minTX = Infinity;
     let maxTX = -Infinity;
     let minTY = Infinity;
@@ -3588,8 +3588,8 @@
 
   function updateMovement(dt) {
     const speed = state === 'fuse' ? 1.1 : 1;
-    // Treat frame time as a travel budget so a fast 5,000-block dig can complete
-    // more than one cell in a frame instead of stalling on slow frames.
+    // Treat frame time as a travel budget so movement stays consistent even when
+    // a frame has to cover more than one cell.
     let budget = dt * speed;
     if (bumpCooldown > 0) bumpCooldown -= dt;
 
@@ -4048,6 +4048,7 @@
           rows: ROWS,
           worldW: W,
           worldH: H,
+          timings: { walk: WALK_TIME, dig: DIG_TIME },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
           name: currentLevel ? currentLevel.name : '',
           player: player ? { cx: player.cx, cy: player.cy, moving: player.moving, facing: player.facing } : null,
