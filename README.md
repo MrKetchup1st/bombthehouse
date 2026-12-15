@@ -2,22 +2,24 @@
 
 **Dig deep. Plant charges. Bring it down.**
 
-A free, fast 2D browser game about one very determined mole and a neighborhood full of houses that need to go.
+A free, fast 2D browser game about one very determined demolition worker and a neighborhood full of houses that need to go.
 
 ### [▶ Play Bomb the House in your browser](https://mrketchup1st.github.io/bombthehouse/)
 
-![Bomb the House gameplay — a dug tunnel, two planted charges, and the fuse lit](assets/screenshot.png)
+![Bomb the House gameplay — a zoomed-in tunnel, two planted charges, and the fuse lit](assets/screenshot.png)
 
 ## What is this?
 
-You are a mole with a demolition permit. Each house has a few **weak spots** hidden in the dirt beneath it. Dig a tunnel under the house, plant a charge on every glowing target, then get out of the red blast zone before the fuse reaches zero.
+You are a demolition worker with a hard hat, a hi-vis vest, and a permit. Each house has a few **weak spots** hidden in the dirt beneath it. Dig a tunnel under the house, plant a charge on every glowing target, then get out of the red blast zone before the fuse reaches zero.
 
 The last charge lights the fuse. If you make it clear, the house comes down and you earn a clean-getaway bonus. If you are still inside the blast zone when it goes off, the house still falls — but you lose a nerve and the bonus. Run out of time and you lose a nerve without even getting the house.
 
-No installs. No accounts. No external libraries. Just a mole with a plan.
+No installs. No accounts. No external libraries. Just a digger with a plan.
 
 ## Features
 
+- **A zoomed-in, 1.5× follow camera** that keeps the digger, tunnels, and blast zones large and readable.
+- **An animated demolition worker** — hard hat, hi-vis vest, and shovel — drawn entirely at runtime.
 - **Dig anywhere** through grid-based soil with instant, tactile feedback.
 - **Eight house designs**, then Mark II, III… with wider layouts, more weak spots, and more rock.
 - **Rock, loot, and a ticking clock** — gold adds 2 seconds and 50 points; gems add 4 seconds and 150 points.
@@ -66,6 +68,8 @@ A few things worth knowing:
 | On-screen D-pad | Hold to dig (touch devices / narrow screens) |
 | On-screen **Plant charge** | Plant a charge while standing on a weak spot |
 
+The camera frames roughly 16×12 tiles at a time and eases toward the worker, so you always see the nearby tunnel in detail without having to steer the view yourself.
+
 ## Run it locally
 
 The entire game is a static site. There is no build step and nothing to install.
@@ -80,7 +84,8 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 
 ## How it works
 
-- **Rendering:** One HTML5 `<canvas>` at 960×720. Soil, rocks, tunnels, houses, the mole, charges, and explosions are all drawn at runtime with Canvas 2D — the game has no sprite or image assets. Static terrain is pre-rendered to an offscreen canvas and repainted only when a tile changes.
+- **Rendering:** One HTML5 `<canvas>` at 960×720. Soil, rocks, tunnels, houses, the demolition worker, charges, and explosions are all drawn at runtime with Canvas 2D — the game has no sprite or image assets. Static terrain is pre-rendered to an offscreen canvas and repainted only when a tile changes.
+- **Camera:** The world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. Near the surface it keeps the house framed; deeper down it tracks the tunnel instead of showing the whole map at once.
 - **Houses:** Each house is pre-rendered to its own offscreen layer. On detonation that layer is sliced into source rectangles that become physics-driven debris.
 - **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. Weak spots are spread across the footprint and stepped down in depth. Rock clusters are accepted only if a breadth-first search confirms every weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.

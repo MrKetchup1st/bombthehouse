@@ -14,6 +14,12 @@
   const TILE = 40;
   const W = COLS * TILE;
   const H = ROWS * TILE;
+  // The world is 960x720, but the camera shows only a 640x480 slice of it so
+  // the worker and the tunnel stay large and readable on every screen size.
+  const ZOOM = 1.5;
+  const VIEW_W = W / ZOOM;
+  const VIEW_H = H / ZOOM;
+  const CAMERA_LEFT_BIAS = 14;
   const SKY_H = 120;
   const GROUND_ROW = 3;
   const START_COL = 1;
@@ -1958,7 +1964,7 @@
     ctx.restore();
   }
 
-  function drawMole(t) {
+  function drawDigger(t) {
     if (!player) return;
     const pp = playerPixel();
     const facing = player.facing;
@@ -1966,176 +1972,268 @@
     const dy = facing === 'up' ? -1 : facing === 'down' ? 1 : 0;
     const moving = player.moving;
     const digging = moving && player.digStep;
-    const bob = moving ? -Math.abs(Math.sin(t * 23)) * 1.5 : Math.sin(t * 2.6) * 0.7;
-    const jitter = state === 'fuse' && !fuseSafe ? Math.sin(t * 46) * 0.7 : 0;
+    const bob = moving ? -Math.abs(Math.sin(t * 23)) * 1.4 : Math.sin(t * 2.6) * 0.55;
+    const jitter = state === 'fuse' && !fuseSafe ? Math.sin(t * 46) * 0.6 : 0;
+    const step = moving ? Math.sin(t * 26 + player.stepParity * 1.6) * 2.1 : 0;
+    const dazed = state === 'exploding'
+      || (!!currentLevel && currentLevel.houseDestroyed && (state === 'levelclear' || state === 'gameover'));
+    const outline = '#2b1a11';
 
     ctx.save();
     ctx.translate(pp.x + jitter, pp.y);
 
-    // Shadow.
+    // Contact shadow on the tunnel floor.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
     ctx.beginPath();
-    ctx.ellipse(0, 14.5, 14, 4.6, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 14.2, 12.5, 4.1, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Feet.
-    const step = moving ? Math.sin(t * 26 + player.stepParity * 1.6) * 2.2 : 0;
-    ctx.fillStyle = '#4a2d1c';
-    ctx.strokeStyle = '#25160e';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.ellipse(-5.5 - dx * 1, 12 + bob * 0.15 + step, 5.4, 3.2, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // ---- Legs and boots ----
+    const leftLift = moving ? Math.max(0, step) * 0.9 : 0;
+    const rightLift = moving ? Math.max(0, -step) * 0.9 : 0;
+
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.6;
+    fillRoundRect(ctx, -4.9, 7.0 - leftLift, 4.3, 6.6, 1.6, '#34465d');
+    roundRectPath(ctx, -4.9, 7.0 - leftLift, 4.3, 6.6, 1.6);
     ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(5.5 + dx * 1, 12 + bob * 0.15 - step, 5.4, 3.2, 0, 0, Math.PI * 2);
-    ctx.fill();
+    fillRoundRect(ctx, 0.6, 7.0 - rightLift, 4.3, 6.6, 1.6, '#34465d');
+    roundRectPath(ctx, 0.6, 7.0 - rightLift, 4.3, 6.6, 1.6);
     ctx.stroke();
 
-    // Body.
+    const toeShift = dx * 1.1;
+    fillRoundRect(ctx, -6.1 + toeShift, 12.6 - leftLift, 6.7, 3.6, 1.8, '#6b4326');
+    roundRectPath(ctx, -6.1 + toeShift, 12.6 - leftLift, 6.7, 3.6, 1.8);
+    ctx.stroke();
+    fillRoundRect(ctx, -0.6 + toeShift, 12.6 - rightLift, 6.7, 3.6, 1.8, '#6b4326');
+    roundRectPath(ctx, -0.6 + toeShift, 12.6 - rightLift, 6.7, 3.6, 1.8);
+    ctx.stroke();
+
+    // ---- Torso, head and arms bob above the legs ----
     ctx.save();
     ctx.translate(0, bob);
-    const bodyGrad = ctx.createLinearGradient(-9, -13, 9, 16);
-    bodyGrad.addColorStop(0, '#815536');
-    bodyGrad.addColorStop(0.55, '#6b442b');
-    bodyGrad.addColorStop(1, '#563520');
-    ctx.fillStyle = bodyGrad;
-    ctx.strokeStyle = '#2b1a11';
-    ctx.lineWidth = 2.2;
+
+    // Neck.
+    ctx.fillStyle = '#d79b6c';
+    ctx.fillRect(-2.4, -2.8, 4.8, 3.0);
+
+    // Free arm behind the body.
+    const freeArmSwing = moving
+      ? Math.sin(t * 26 + player.stepParity * 1.6 + Math.PI) * 1.0
+      : Math.sin(t * 2.6) * 0.25;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 5.8;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.ellipse(0, 2, 14, 15, 0, 0, Math.PI * 2);
+    ctx.moveTo(-6.8, 0.2);
+    ctx.lineTo(-9.8, 4.2 + freeArmSwing);
+    ctx.stroke();
+    ctx.strokeStyle = '#3e5066';
+    ctx.lineWidth = 4.0;
+    ctx.beginPath();
+    ctx.moveTo(-6.8, 0.2);
+    ctx.lineTo(-9.8, 4.2 + freeArmSwing);
+    ctx.stroke();
+    ctx.fillStyle = '#e9b284';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(-10.1, 5.3 + freeArmSwing, 2.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Belly.
-    ctx.fillStyle = 'rgba(203, 151, 111, 0.9)';
+    // Hi-vis vest.
+    const torsoGrad = ctx.createLinearGradient(-8, -1, 8, 11);
+    torsoGrad.addColorStop(0, '#ff9a45');
+    torsoGrad.addColorStop(0.55, '#ff7b2b');
+    torsoGrad.addColorStop(1, '#e55c17');
+    fillRoundRect(ctx, -7.9, -1.0, 15.8, 11.6, 4.4, torsoGrad);
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, -7.9, -1.0, 15.8, 11.6, 4.4);
+    ctx.stroke();
+
+    ctx.save();
+    roundRectPath(ctx, -7.9, -1.0, 15.8, 11.6, 4.4);
+    ctx.clip();
+    // Reflective bands.
+    ctx.fillStyle = '#ffe7a8';
+    ctx.fillRect(-7.9, 3.2, 15.8, 2.0);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.fillRect(-7.9, 3.2, 15.8, 0.7);
+    ctx.fillStyle = '#f5efe2';
+    ctx.fillRect(-7.9, 7.0, 15.8, 1.5);
+    // Zipper and shading.
+    ctx.strokeStyle = 'rgba(70, 30, 10, 0.45)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.ellipse(1.5, 6.4, 8.4, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(0, -0.4);
+    ctx.lineTo(0, 10.2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.fillRect(-7.9, -1.0, 3.2, 11.6);
+    ctx.restore();
+
+    // Dark shirt shoulders peeking over the vest.
+    fillRoundRect(ctx, -7.2, -1.8, 4.4, 2.8, 1.4, '#3a4a60');
+    fillRoundRect(ctx, 2.8, -1.8, 4.4, 2.8, 1.4, '#3a4a60');
+
+    // ---- Head ----
+    const headX = dx * 1.3;
+    const headY = -6.4 + (dy > 0 ? 0.5 : 0);
 
     // Ears.
-    ctx.fillStyle = '#5d3a24';
-    ctx.strokeStyle = '#2b1a11';
-    ctx.lineWidth = 1.6;
-    for (const ex of [-12.4, 12.4]) {
+    ctx.fillStyle = '#e9b284';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.5;
+    for (const ex of [-7.4, 7.4]) {
       ctx.beginPath();
-      ctx.arc(ex, -5.5, 4.2, 0, Math.PI * 2);
+      ctx.arc(headX + ex, headY + 0.9, 2.25, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#3d2416';
-      ctx.beginPath();
-      ctx.arc(ex, -5.5, 1.9, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#5d3a24';
     }
 
-    // Eyes.
-    const eyeLift = state === 'fuse' ? 0.5 : 0;
-    for (const ex of [-4.8, 4.8]) {
-      const cx = ex + dx * 1.7;
-      const cy = -3.6 + dy * 1.3;
-      ctx.fillStyle = '#fff7e8';
-      ctx.strokeStyle = '#2b1a11';
-      ctx.lineWidth = 1.4;
+    // Face, or the back of the head when facing away.
+    ctx.fillStyle = '#e9b284';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(headX, headY, 7.2, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (facing === 'up') {
+      ctx.fillStyle = '#6b472b';
       ctx.beginPath();
-      ctx.ellipse(cx, cy, 3.1, 3.8 + eyeLift, 0, 0, Math.PI * 2);
+      ctx.ellipse(headX, headY - 1.2, 6.2, 6.0, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(40, 24, 14, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(headX, headY - 1.0, 4.2, Math.PI * 0.15, Math.PI * 0.85);
       ctx.stroke();
-      if (state !== 'exploding' && state !== 'levelclear' && state !== 'gameover') {
-        ctx.fillStyle = '#20130d';
-        ctx.beginPath();
-        ctx.arc(cx + dx * 1.3, cy + dy * 1.6, 1.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.beginPath();
-        ctx.arc(cx + dx * 1.3 - 0.5, cy + dy * 1.6 - 0.6, 0.55, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Dazed X eyes after the blast.
-        ctx.strokeStyle = '#20130d';
+    } else {
+      // Hair peeking out below the helmet rim.
+      ctx.strokeStyle = '#6b472b';
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(headX, headY - 0.8, 6.9, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.stroke();
+
+      // Eyes.
+      const eyeY = headY + 1.5 + dy * 0.8;
+      const eyeLift = state === 'fuse' ? 0.45 : 0;
+      for (const ex of [-2.9, 2.9]) {
+        const exx = headX + ex + dx * 1.55;
+        ctx.fillStyle = '#fff8ec';
+        ctx.strokeStyle = outline;
         ctx.lineWidth = 1.3;
         ctx.beginPath();
-        ctx.moveTo(cx - 2, cy - 2);
-        ctx.lineTo(cx + 2, cy + 2);
-        ctx.moveTo(cx + 2, cy - 2);
-        ctx.lineTo(cx - 2, cy + 2);
+        ctx.ellipse(exx, eyeY, 2.0, 2.55 + eyeLift, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (!dazed) {
+          ctx.fillStyle = '#1d130d';
+          ctx.beginPath();
+          ctx.arc(exx + dx * 1.1, eyeY + dy * 1.45, 1.15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.beginPath();
+          ctx.arc(exx + dx * 1.1 - 0.4, eyeY + dy * 1.45 - 0.5, 0.42, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = '#1d130d';
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          ctx.moveTo(exx - 1.8, eyeY - 1.8);
+          ctx.lineTo(exx + 1.8, eyeY + 1.8);
+          ctx.moveTo(exx + 1.8, eyeY - 1.8);
+          ctx.lineTo(exx - 1.8, eyeY + 1.8);
+          ctx.stroke();
+        }
+      }
+
+      // Nose.
+      ctx.fillStyle = '#d59a6e';
+      ctx.strokeStyle = 'rgba(79, 42, 26, 0.8)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.ellipse(headX + dx * 3.5, headY + 3.3 + dy * 0.8, 1.6, 1.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Mouth: a smile, or a little "o" while the fuse burns.
+      ctx.strokeStyle = 'rgba(80, 40, 24, 0.8)';
+      ctx.lineWidth = 1.15;
+      ctx.lineCap = 'round';
+      if (state === 'fuse') {
+        ctx.fillStyle = 'rgba(70, 30, 20, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(headX + dx * 1.3, headY + 5.2, 1.55, 1.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(headX + dx * 1.3, headY + 4.5, 2.1, 0.15, Math.PI - 0.25);
         ctx.stroke();
       }
     }
 
-    // Muzzle and nose.
-    const snoutX = dx * 4.2;
-    const snoutY = 3.2 + dy * 1.5;
-    ctx.fillStyle = '#d9a67d';
-    ctx.beginPath();
-    ctx.ellipse(snoutX, snoutY, dx === 0 ? 7.2 : 8.2, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#d87988';
-    ctx.strokeStyle = '#6b303c';
-    ctx.lineWidth = 1.2;
-    const noseX = dx === 0 ? 0 : dx * (dx > 0 ? 9.4 : 9.4);
-    const noseY = snoutY + (dy === 0 ? 0.4 : dy * 1.2);
-    ctx.beginPath();
-    ctx.ellipse(noseX, noseY, 2.9, 2.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-    ctx.beginPath();
-    ctx.arc(noseX - 0.8, noseY - 0.7, 0.8, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Tiny smile.
-    if (dy >= 0) {
-      ctx.strokeStyle = 'rgba(80, 40, 24, 0.65)';
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.arc(snoutX + dx * 2, snoutY + 2.4, 2.6, 0.15, Math.PI - 0.3);
-      ctx.stroke();
-    }
-
-    // Hard hat.
+    // ---- Hard hat ----
+    const hatX = headX;
+    const hatBaseY = headY - 4.6;
     ctx.fillStyle = '#f4b33d';
     ctx.strokeStyle = '#7a4c1d';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, -8, 10, Math.PI, Math.PI * 2);
+    ctx.arc(hatX, hatBaseY, 8.8, Math.PI, Math.PI * 2);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 236, 170, 0.75)';
+
+    ctx.strokeStyle = 'rgba(122, 76, 29, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(hatX - 2.6, hatBaseY);
+    ctx.quadraticCurveTo(hatX - 2.4, hatBaseY - 4.5, hatX, hatBaseY - 8.3);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(hatX + 2.6, hatBaseY);
+    ctx.quadraticCurveTo(hatX + 2.4, hatBaseY - 4.5, hatX, hatBaseY - 8.3);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 236, 170, 0.8)';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(0, -17.5);
-    ctx.lineTo(0, -10.5);
+    ctx.moveTo(hatX, hatBaseY - 7.6);
+    ctx.lineTo(hatX, hatBaseY - 0.8);
     ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 235, 170, 0.6)';
+    ctx.beginPath();
+    ctx.ellipse(hatX - 3.8, hatBaseY - 5.2, 2.9, 1.45, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brim.
     ctx.fillStyle = '#e4a12e';
     ctx.strokeStyle = '#7a4c1d';
     ctx.lineWidth = 1.8;
-    roundRectPath(ctx, -14, -9.4, 28, 4.8, 2.4);
+    roundRectPath(ctx, hatX - 13.4, hatBaseY - 0.8, 26.8, 4.0, 2.0);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255, 235, 170, 0.55)';
-    ctx.beginPath();
-    ctx.ellipse(-4, -13.2, 3.3, 1.6, -0.5, 0, Math.PI * 2);
-    ctx.fill();
+
     // Headlamp.
     ctx.fillStyle = '#fff5d2';
     ctx.strokeStyle = '#9a6a2a';
     ctx.lineWidth = 1.2;
-    fillRoundRect(ctx, -3.2 + dx * 1.6, -15.6, 6.4, 4.2, 1.6, '#fff5d2');
-    roundRectPath(ctx, -3.2 + dx * 1.6, -15.6, 6.4, 4.2, 1.6);
+    const lampX = hatX - 3.2 + dx * 1.5;
+    fillRoundRect(ctx, lampX, hatBaseY - 8.6, 6.4, 4.1, 1.6, '#fff5d2');
+    roundRectPath(ctx, lampX, hatBaseY - 8.6, 6.4, 4.1, 1.6);
     ctx.stroke();
-
-    // Free arm.
-    ctx.fillStyle = '#70472c';
-    ctx.strokeStyle = '#2b1a11';
-    ctx.lineWidth = 1.6;
+    ctx.fillStyle = 'rgba(255, 250, 220, 0.5)';
     ctx.beginPath();
-    ctx.arc(-11.5, 5.5, 3.8, 0, Math.PI * 2);
+    ctx.ellipse(lampX + 3.2, hatBaseY - 6.5, 2.6, 2.1, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
 
-    // Shovel and the hand holding it.
+    // ---- Shovel and the arm holding it ----
     let hx = 8;
     let hy = 2;
     let bx = 19;
@@ -2150,24 +2248,44 @@
 
     const swing = digging
       ? Math.sin(t * 34 + player.stepParity * 1.3) * 2.2
-      : moving ? Math.sin(t * 20) * 0.6 : 0;
+      : moving ? Math.sin(t * 20) * 0.6 : Math.sin(t * 2.6) * 0.25;
     if (dx !== 0) by += swing;
     else bx += swing;
 
-    ctx.strokeStyle = '#a37143';
-    ctx.lineWidth = 3;
+    const shoulderX = dx !== 0 ? dx * 5.4 : 4.6;
+    const shoulderY = facing === 'up' ? -0.9 : 0.2;
+
+    // Tool arm (sleeve).
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(hx, hy);
+    ctx.stroke();
+    ctx.strokeStyle = '#3e5066';
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.moveTo(shoulderX, shoulderY);
+    ctx.lineTo(hx, hy);
+    ctx.stroke();
+
+    // Shovel shaft.
+    ctx.strokeStyle = '#9c6a3d';
+    ctx.lineWidth = 3.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(hx, hy);
     ctx.lineTo(bx, by);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 225, 180, 0.28)';
+    ctx.strokeStyle = 'rgba(255, 225, 180, 0.3)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(hx - 0.5, hy - 0.6);
     ctx.lineTo(bx - 0.5, by - 0.6);
     ctx.stroke();
 
+    // Shovel blade.
     const angle = Math.atan2(by - hy, bx - hx);
     ctx.save();
     ctx.translate(bx, by);
@@ -2176,35 +2294,43 @@
     ctx.strokeStyle = '#6f747b';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.ellipse(0, 2.6, 3.8, 5.3, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 2.8, 4.2, 5.8, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.beginPath();
-    ctx.ellipse(-1, 1.2, 1.2, 2.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(-1.2, 1.3, 1.3, 3.0, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(80, 84, 90, 0.6)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, -2.5);
+    ctx.lineTo(0, -4.2);
+    ctx.stroke();
     ctx.restore();
 
-    ctx.fillStyle = '#7a4d31';
-    ctx.strokeStyle = '#2b1a11';
+    // Hand gripping the shaft.
+    ctx.fillStyle = '#e9b284';
+    ctx.strokeStyle = outline;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(hx, hy, 3.3, 0, Math.PI * 2);
+    ctx.arc(hx, hy, 3.0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.restore(); // bob
     ctx.restore(); // world position
 
-    // Prompt / warning bubble above the mole.
+    // Prompt / warning bubble above the digger.
+    const bubbleY = pp.y - 24;
     if (state === 'fuse') {
       if (fuseSafe) {
-        drawBubble(pp.x, pp.y - 31, 'SAFE', '#1e7a49', '#f1fff4', '#9df0ae');
+        drawBubble(pp.x, bubbleY, 'SAFE', '#1e7a49', '#f1fff4', '#9df0ae');
       } else {
-        drawBubble(pp.x, pp.y - 31, 'RUN!', '#d92f25', '#fff5e8', '#ffb09d');
+        drawBubble(pp.x, bubbleY, 'RUN!', '#d92f25', '#fff5e8', '#ffb09d');
       }
     } else if (state === 'playing' && standingTarget >= 0) {
-      drawBubble(pp.x, pp.y - 31, 'PLANT', '#ffd36e', '#2a1608', '#fff1c7');
+      drawBubble(pp.x, bubbleY, 'PLANT', '#ffd36e', '#2a1608', '#fff1c7');
     }
   }
 
@@ -2633,7 +2759,8 @@
 
     ctx.save();
     ctx.clearRect(0, 0, W, H);
-    ctx.translate(shakeX, shakeY);
+    ctx.scale(ZOOM, ZOOM);
+    ctx.translate(-camX + shakeX, -camY + shakeY);
 
     drawSky(t);
     ctx.drawImage(terrainCanvas, 0, 0);
@@ -2642,7 +2769,7 @@
     drawTargets(t);
     drawDangerZone(t);
     drawItems(t);
-    drawMole(t);
+    drawDigger(t);
     drawBombs(t);
     drawParticles();
     drawFloaters();
@@ -2701,6 +2828,8 @@
   let inputs = [];
   let shake = 0;
   let flash = 0;
+  let camX = CAMERA_LEFT_BIAS;
+  let camY = 0;
   let bumpCooldown = 0;
   let pausedFrom = null;
   let soundEnabled = true;
@@ -2746,6 +2875,32 @@
     const gx = lerp(player.from.x, player.to.x, k);
     const gy = lerp(player.from.y, player.to.y, k);
     return { x: cellPX(gx), y: cellPX(gy), gx, gy };
+  }
+
+  function cameraTarget() {
+    if (!player) return { x: CAMERA_LEFT_BIAS, y: 0 };
+    const pp = playerPixel();
+    return {
+      x: clamp(pp.x - VIEW_W * 0.5, CAMERA_LEFT_BIAS, W - VIEW_W),
+      y: clamp(pp.y - VIEW_H * 0.68, 0, H - VIEW_H),
+    };
+  }
+
+  function snapCamera() {
+    const target = cameraTarget();
+    camX = target.x;
+    camY = target.y;
+  }
+
+  function updateCamera(dt) {
+    const target = cameraTarget();
+    const k = 1 - Math.exp(-dt * 7.5);
+    camX += (target.x - camX) * k;
+    camY += (target.y - camY) * k;
+    if (Math.abs(target.x - camX) < 0.05) camX = target.x;
+    if (Math.abs(target.y - camY) < 0.05) camY = target.y;
+    camX = clamp(camX, CAMERA_LEFT_BIAS, W - VIEW_W);
+    camY = clamp(camY, 0, H - VIEW_H);
   }
 
   function houseShake(t) {
@@ -2951,6 +3106,7 @@
     itemsCollected = 0;
     dugCount = 1;
     player = makePlayer();
+    snapCamera();
     shownHints = new Set();
     standingTarget = -1;
     inputs = [];
@@ -3659,6 +3815,7 @@
 
   function update(dt) {
     if (state === 'menu' || state === 'paused') return;
+    updateCamera(dt);
     updateEffects(dt);
 
     if (state === 'playing' || state === 'fuse') {
@@ -3745,6 +3902,7 @@
     player.t = 0;
     player.moving = false;
     player.digStep = false;
+    snapCamera();
     refreshStanding();
     updateHUD();
     updateSidePanel();
@@ -3779,6 +3937,7 @@
           dugCount,
           particleCount: particles.length,
           pieceCount: housePieces.length,
+          camera: { x: camX, y: camY, zoom: ZOOM, viewW: VIEW_W, viewH: VIEW_H },
         };
       },
       start() {
