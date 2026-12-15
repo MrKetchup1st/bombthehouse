@@ -187,11 +187,6 @@
   const pad3 = (n) => String(n).padStart(3, '0');
   const fmt = (n) => Math.round(n).toLocaleString('en-US');
 
-  function formatTime(seconds) {
-    const s = Math.max(0, Math.ceil(seconds));
-    return `${pad2(Math.floor(s / 60))}:${pad2(s % 60)}`;
-  }
-
   // Mirrors the CSS rule that reveals the on-screen D-pad. Keeping this in one
   // place means hint text matches whichever controls the player can actually see.
   function prefersTouchUi() {
@@ -599,9 +594,6 @@
     }
     const totalItems = goldCount + gemCount;
 
-    // A 5,000-block dig needs a much bigger clock than a 44-block one.
-    const distanceAllowance = Math.max(0, COLS - 44) * 0.02;
-    const timeLimit = Math.round(58 + targetCount * 9 + Math.min(number, 6) * 2 + distanceAllowance);
     const targetLookup = new Map(targets.map((t) => [cellKey(t.x, t.y), t.index]));
 
     const level = {
@@ -616,7 +608,6 @@
       houseX0: houseLeft * TILE,
       houseX1: (houseRight + 1) * TILE,
       start: { x: START_COL, y: START_ROW },
-      timeLimit,
       totalItems,
       targets,
       targetLookup,
@@ -3007,7 +2998,6 @@
   let hearts = MAX_HEARTS;
   let levelStartScore = 0;
   let plantedCount = 0;
-  let timeLeft = 0;
   let fuseTimer = 0;
   let fuseSafe = false;
   let fuseBeepTimer = 0;
@@ -3037,10 +3027,10 @@
   function cacheDom() {
     const ids = [
       'game', 'gameFrame', 'overlay', 'overlayCard', 'toast', 'soundBtn', 'soundLabel',
-      'pauseBtn', 'pauseLabel', 'hudLevel', 'hudHearts', 'hudTimeCell', 'hudTimeLabel', 'hudTime',
+      'pauseBtn', 'pauseLabel', 'hudLevel', 'hudHearts',
       'hudCharges', 'hudPips', 'hudScore', 'hudBest', 'fuseBanner', 'fuseBannerText',
       'touchBomb', 'orderNo', 'houseName', 'houseDesc', 'targetProgressText', 'targetPips',
-      'targetHelp', 'sideTime', 'sideLoot', 'sideLevel', 'tipText',
+      'targetHelp', 'sideLoot', 'sideLevel', 'tipText',
     ];
     for (const id of ids) dom[id] = byId(id);
     dom.padButtons = Array.from(document.querySelectorAll('.pad-btn'));
@@ -3134,15 +3124,6 @@
     ).join('');
   }
 
-  function updateTimeHud() {
-    if (!currentLevel) return;
-    const isFuse = state === 'fuse';
-    setText(dom.hudTimeLabel, isFuse ? 'Fuse' : 'Time');
-    setText(dom.hudTime, isFuse ? `${fuseTimer.toFixed(1)}s` : formatTime(timeLeft));
-    dom.hudTimeCell.classList.toggle('is-fuse', isFuse);
-    dom.hudTimeCell.classList.toggle('is-urgent', isFuse || (state === 'playing' && timeLeft <= 10));
-  }
-
   function syncTopbar() {
     const active = state === 'playing' || state === 'fuse';
     const paused = state === 'paused';
@@ -3183,7 +3164,6 @@
 
     setText(dom.hudScore, fmt(score));
     setText(dom.hudBest, fmt(best));
-    updateTimeHud();
     syncTopbar();
     syncTouchControls();
   }
@@ -3205,7 +3185,7 @@
 
     let help;
     if (state === 'fuse') {
-      help = 'Fuse lit! Get out of the red blast zone before it hits zero.';
+      help = 'Fuse lit! Get out of the red blast zone before it blows.';
     } else if (currentLevel.houseDestroyed) {
       help = 'House demolished. Nothing left to charge.';
     } else if (plantedCount === 0) {
@@ -3217,7 +3197,6 @@
     }
     setText(dom.targetHelp, help);
 
-    setText(dom.sideTime, formatTime(currentLevel.timeLimit));
     setText(dom.sideLoot, `${itemsCollected} / ${currentLevel.totalItems}`);
     setText(dom.sideLevel, String(currentLevel.number));
     setText(dom.tipText, TIPS[(currentLevel.number - 1) % TIPS.length]);
@@ -3307,7 +3286,6 @@
     if (!keepHearts) hearts = MAX_HEARTS;
     levelStartScore = score;
     plantedCount = 0;
-    timeLeft = currentLevel.timeLimit;
     fuseTimer = 0;
     fuseSafe = false;
     fuseBeepTimer = 0;
@@ -3392,22 +3370,6 @@
     showToast(`House ${pad2(nextNumber)} — head right and dig toward the house.`, 2600);
   }
 
-  function retryLevel() {
-    if (state !== 'failed') return;
-    sfx.init();
-    score = levelStartScore;
-    loadLevelData(currentLevel.number, true);
-    state = 'playing';
-    hideOverlay();
-    clearInputs();
-    updateHUD();
-    updateSidePanel();
-    refreshStanding();
-    syncTouchControls();
-    focusFrame();
-    showToast('Same house, fresh tunnel. Make it count.', 2100);
-  }
-
   // -------------------------------------------------------------------------
   // Overlays
   // -------------------------------------------------------------------------
@@ -3445,7 +3407,7 @@
     return `
       <p class="overlay-kicker">Taking five</p>
       <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Paused.</h2>
-      <p class="overlay-lead">Nothing is ticking. Your tunnel will wait.</p>
+      <p class="overlay-lead">Take your time. Your tunnel will wait.</p>
       <div class="overlay-actions">
         <button class="btn btn-primary" type="button" data-action="resume" data-primary>Resume digging</button>
         <button class="btn btn-ghost" type="button" data-action="restart">Restart house <span class="btn-note">−1 nerve</span></button>
@@ -3455,19 +3417,6 @@
 
   function openPauseOverlay() {
     mountOverlay(pauseOverlayHTML(), 'paused');
-  }
-
-  function openFailOverlay(reason) {
-    const timeout = reason === 'timeout';
-    const html = `
-      <p class="overlay-kicker overlay-kicker--danger">${timeout ? "Time's up" : 'Bad break'}</p>
-      <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Busted.</h2>
-      <p class="overlay-lead">${timeout ? 'The owner called the cops before the last charge was planted. You lost a nerve and this attempt’s score. The house is still standing.' : 'You lost a nerve getting out of there. The house is still standing.'}</p>
-      <div class="overlay-actions">
-        <button class="btn btn-primary" type="button" data-action="retry" data-primary>Try this house again <span class="btn-arrow" aria-hidden="true">→</span></button>
-      </div>
-    `;
-    mountOverlay(html, 'failed');
   }
 
   function openLevelClearOverlay(safe, bonus) {
@@ -3523,8 +3472,6 @@
       startNewRun();
     } else if (action === 'next' && state === 'levelclear') {
       advanceLevel();
-    } else if (action === 'retry' && state === 'failed') {
-      retryLevel();
     } else if (action === 'resume' && state === 'paused') {
       resumeGame();
     } else if (action === 'restart' && state === 'paused') {
@@ -3562,16 +3509,10 @@
     const py = cellPX(y);
     const isGem = item === 'gem';
     const points = isGem ? 150 : 50;
-    const timeBonus = isGem ? 4 : 2;
 
     score += points;
-    const before = timeLeft;
-    timeLeft = Math.min(currentLevel.timeLimit, timeLeft + timeBonus);
-    const gained = timeLeft - before;
-    const gainText = gained >= 0.05 ? `  +${Math.round(gained * 10) / 10}s` : '';
-
     lootBurst(px, py, item);
-    addFloater(`+${points}${gainText}`, px, py - 16, isGem ? '#9aedff' : '#ffe08a', 16, 1.15);
+    addFloater(`+${points}`, px, py - 16, isGem ? '#9aedff' : '#ffe08a', 16, 1.15);
     sfx.loot(item);
     updateHUD();
     updateSidePanel();
@@ -3804,7 +3745,7 @@
     housesDemolished++;
     let bonus = 0;
     if (pendingSafe) {
-      bonus = 250 + Math.ceil(timeLeft) * 2 + hearts * 50;
+      bonus = 250 + hearts * 50;
       score += bonus;
     }
     commitBest();
@@ -3830,39 +3771,6 @@
     if (pendingSafe) sfx.win();
     else sfx.fail();
     openLevelClearOverlay(pendingSafe, bonus);
-  }
-
-  function failAttempt(reason) {
-    if (state !== 'playing' && state !== 'fuse') return;
-    clearInputs();
-    hearts = Math.max(0, hearts - 1);
-    score = levelStartScore;
-    if (player) {
-      player.moving = false;
-      player.digStep = false;
-    }
-    dom.fuseBanner.hidden = true;
-    dom.fuseBanner.classList.remove('is-safe');
-
-    if (hearts <= 0) {
-      state = 'gameover';
-      commitBest();
-      updateHUD();
-      updateSidePanel();
-      refreshStanding();
-      syncTouchControls();
-      sfx.fail();
-      openGameOverOverlay(reason);
-      return;
-    }
-
-    state = 'failed';
-    updateHUD();
-    updateSidePanel();
-    refreshStanding();
-    syncTouchControls();
-    sfx.fail();
-    openFailOverlay(reason);
   }
 
   // -------------------------------------------------------------------------
@@ -4054,16 +3962,7 @@
       syncTouchControls();
     }
 
-    if (state === 'playing') {
-      timeLeft -= dt;
-      if (timeLeft <= 0) {
-        timeLeft = 0;
-        updateTimeHud();
-        failAttempt('timeout');
-        return;
-      }
-      updateTimeHud();
-    } else if (state === 'fuse') {
+    if (state === 'fuse') {
       fuseTimer -= dt;
       fuseBeepTimer -= dt;
       if (fuseBeepTimer <= 0) {
@@ -4083,7 +3982,6 @@
         }
       }
 
-      updateTimeHud();
       if (fuseTimer <= 0) {
         fuseTimer = 0;
         detonate();
@@ -4158,8 +4056,6 @@
           score,
           best,
           hearts,
-          timeLeft,
-          timeLimit: currentLevel ? currentLevel.timeLimit : 0,
           fuseTimer,
           fuseSafe,
           explosionTimer,
@@ -4182,20 +4078,11 @@
       next() {
         if (state === 'levelclear') advanceLevel();
       },
-      retry() {
-        if (state === 'failed') retryLevel();
-      },
       teleport(x, y) {
         return debugTeleport(x, y);
       },
       plant() {
         tryPlant();
-      },
-      setTime(seconds) {
-        if (state === 'playing' && Number.isFinite(Number(seconds))) {
-          timeLeft = Math.max(0, Number(seconds));
-          updateTimeHud();
-        }
       },
       setFuse(seconds) {
         if (state === 'fuse' && Number.isFinite(Number(seconds))) fuseTimer = Math.max(0, Number(seconds));
