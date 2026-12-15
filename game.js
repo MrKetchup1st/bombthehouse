@@ -9,34 +9,42 @@
   // Constants
   // -------------------------------------------------------------------------
 
-  const COLS = 44;
+  const COLS = 5000;
   const ROWS = 18;
   const TILE = 40;
   const W = COLS * TILE;
   const H = ROWS * TILE;
   // The canvas backing store is fixed at 960x720 (see index.html). The camera
-  // shows only a 640x480 slice of the wider world so the worker and the tunnel
-  // stay large and readable while the map stretches sideways.
+  // shows only a 640x480 slice of the enormous world, so the worker and tunnel
+  // stay large and readable while the map runs for 5,000 blocks sideways.
   const SCREEN_W = 960;
   const SCREEN_H = 720;
   const ZOOM = 1.5;
   const VIEW_W = SCREEN_W / ZOOM;
   const VIEW_H = SCREEN_H / ZOOM;
   const CAMERA_LEFT_BIAS = 14;
+  const CAMERA_FOLLOW_RATE = 18;
   const SKY_H = 120;
   const GROUND_ROW = 3;
   const START_COL = 1;
   const START_ROW = GROUND_ROW;
-  // Push the house well past the middle of the wide map so the walk from the
-  // entrance is a proper sideways expedition.
-  const HOUSE_RIGHT_SHIFT = 12;
+  // The house waits at the far right end of the map, with a little open ground
+  // on the other side of it. The long tunnel from the entrance is the point.
+  const HOUSE_END_MARGIN = 6;
   const MAX_HEARTS = 3;
   const FUSE_TIME = 5.5;
   const BLAST_RADIUS = 4.25;
   const BLAST_RADIUS_PX = BLAST_RADIUS * TILE;
-  const WALK_TIME = 0.09;
-  const DIG_TIME = 0.135;
+  // Digging and walking are much quicker now that a level is 5,000 blocks wide.
+  const WALK_TIME = 0.012;
+  const DIG_TIME = 0.02;
   const EXPLOSION_DELAY = 2.35;
+  // Terrain is rendered lazily in small chunks instead of one 200,000px canvas.
+  const CHUNK_COLS = 8;
+  const CHUNK_ROWS = 8;
+  const CHUNK_W = CHUNK_COLS * TILE;
+  const CHUNK_H = CHUNK_ROWS * TILE;
+  const CHUNK_CACHE_LIMIT = 36;
   const SAVE_BEST = 'bombthehouse.best.v1';
   const SAVE_SOUND = 'bombthehouse.sound.v1';
 
@@ -466,13 +474,13 @@
     const base = HOUSE_STYLES[styleIndex];
     const targetCount = TARGET_COUNTS[Math.min(number - 1, TARGET_COUNTS.length - 1)];
     const width = Math.min(9, base.width + (cycle > 0 ? 1 : 0));
-    const houseLeft = Math.min(COLS - width - 4, Math.floor((COLS - width) / 2) + HOUSE_RIGHT_SHIFT);
+    const houseLeft = COLS - HOUSE_END_MARGIN - width;
     const houseRight = houseLeft + width - 1;
     const floors = base.floors;
     const seed = (Math.imul(number, 2654435761) ^ 0x9E3779B9) >>> 0;
     const rng = mulberry32(seed);
-    // The long map gets proportionally more rock and a little extra loot.
-    const widthBonus = Math.max(0, Math.round((COLS - 24) / 12));
+    // Keep loot counts modest; the extra length mostly comes from stone and soil.
+    const widthBonus = Math.min(2, Math.max(0, Math.round((COLS - 24) / 12)));
 
     const style = Object.assign({}, base);
     const name = cycle > 0 ? `${base.name} — Mark ${roman(cycle + 1)}` : base.name;
@@ -500,10 +508,9 @@
     const targets = cols.map((x, i) => ({ x, y: rows[i], planted: false, index: i }));
     for (const t of targets) tiles[t.y][t.x] = 'weak';
 
-    // Rocks: placed in small clusters, accepted only if every weak spot stays reachable.
-    const rockBudget = Math.min(64, Math.round((9 + number * 3 + cycle * 3) * (COLS / 24)));
-    let placedRocks = 0;
-    let attempts = 0;
+    // Rocks: placed in small clusters across the full crossing. Reachability is
+    // validated once per layout attempt instead of on every single cluster.
+    const rockBudget = Math.min(6000, Math.round((9 + number * 3 + cycle * 3) * (COLS / 24)));
 
     function rockAllowed(x, y) {
       if (x < 0 || x >= COLS || y < GROUND_ROW + 2 || y >= ROWS) return false;
@@ -515,35 +522,49 @@
       return true;
     }
 
-    while (placedRocks < rockBudget && attempts < 2600) {
-      attempts++;
-      const sx = Math.floor(rng() * COLS);
-      const sy = GROUND_ROW + 2 + Math.floor(rng() * (ROWS - GROUND_ROW - 2));
-      if (!rockAllowed(sx, sy)) continue;
-      const clusterSize = 1 + (rng() < 0.46 ? 1 : 0) + (rng() < 0.2 ? 1 : 0);
-      const added = [];
-      let cx = sx;
-      let cy = sy;
-      for (let k = 0; k < clusterSize && placedRocks + added.length < rockBudget; k++) {
-        if (k > 0) {
-          const options = [[1, 0], [-1, 0], [0, 1], [0, -1]]
-            .map(([dx, dy]) => [cx + dx, cy + dy])
-            .filter(([nx, ny]) => rockAllowed(nx, ny));
-          if (!options.length) break;
-          const pick = options[Math.floor(rng() * options.length)];
-          cx = pick[0];
-          cy = pick[1];
+    for (let layoutTry = 0; layoutTry < 6; layoutTry++) {
+      let placedRocks = 0;
+      let attempts = 0;
+      const placements = [];
+      const maxAttempts = Math.max(6000, rockBudget * 4);
+      while (placedRocks < rockBudget && attempts < maxAttempts) {
+        attempts++;
+        const sx = Math.floor(rng() * COLS);
+        const sy = GROUND_ROW + 2 + Math.floor(rng() * (ROWS - GROUND_ROW - 2));
+        if (!rockAllowed(sx, sy)) continue;
+        const clusterSize = 1 + (rng() < 0.46 ? 1 : 0) + (rng() < 0.2 ? 1 : 0);
+        const added = [];
+        let cx = sx;
+        let cy = sy;
+        for (let k = 0; k < clusterSize && placedRocks + added.length < rockBudget; k++) {
+          if (k > 0) {
+            const options = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+              .map(([dx, dy]) => [cx + dx, cy + dy])
+              .filter(([nx, ny]) => rockAllowed(nx, ny));
+            if (!options.length) break;
+            const pick = options[Math.floor(rng() * options.length)];
+            cx = pick[0];
+            cy = pick[1];
+          }
+          if (!rockAllowed(cx, cy)) continue;
+          tiles[cy][cx] = 'rock';
+          added.push([cx, cy]);
         }
-        if (!rockAllowed(cx, cy)) continue;
-        tiles[cy][cx] = 'rock';
-        added.push([cx, cy]);
+        if (!added.length) continue;
+        placedRocks += added.length;
+        placements.push(...added);
       }
-      if (!added.length) continue;
-      if (!allTargetsReachable(tiles, targets)) {
-        for (const [rx, ry] of added) tiles[ry][rx] = 'dirt';
-        continue;
+      if (allTargetsReachable(tiles, targets)) break;
+      for (const [rx, ry] of placements) tiles[ry][rx] = 'dirt';
+    }
+    // Extremely defensive fallback: if six layouts all boxed a target in, clear
+    // the rock so the level can never become unwinnable.
+    if (!allTargetsReachable(tiles, targets)) {
+      for (let y = GROUND_ROW; y < ROWS; y++) {
+        for (let x = 0; x < COLS; x++) {
+          if (tiles[y][x] === 'rock') tiles[y][x] = 'dirt';
+        }
       }
-      placedRocks += added.length;
     }
 
     // Loot: only on cells the player can actually reach.
@@ -565,17 +586,22 @@
       Math.min(4, 1 + Math.floor((number - 1) / 3) + (widthBonus >= 2 ? 1 : 0))
     );
     let cursor = 0;
+    const itemCoords = [];
     for (let i = 0; i < goldCount; i++) {
       const [x, y] = lootCandidates[cursor++];
       items[y][x] = 'gold';
+      itemCoords.push([x, y]);
     }
     for (let i = 0; i < gemCount; i++) {
       const [x, y] = lootCandidates[cursor++];
       items[y][x] = 'gem';
+      itemCoords.push([x, y]);
     }
     const totalItems = goldCount + gemCount;
 
-    const timeLimit = Math.round(58 + targetCount * 9 + Math.min(number, 6) * 2);
+    // A 5,000-block dig needs a much bigger clock than a 44-block one.
+    const distanceAllowance = Math.max(0, COLS - 44) * 0.02;
+    const timeLimit = Math.round(58 + targetCount * 9 + Math.min(number, 6) * 2 + distanceAllowance);
     const targetLookup = new Map(targets.map((t) => [cellKey(t.x, t.y), t.index]));
 
     const level = {
@@ -597,6 +623,7 @@
       tiles,
       dug,
       items,
+      itemCoords,
       rng,
       seed,
       houseDestroyed: false,
@@ -627,10 +654,15 @@
     const overhang = 11;
     const ridgeHalf = width * 0.28;
 
+    const pad = 24;
     const layer = document.createElement('canvas');
-    layer.width = W;
+    layer.width = Math.ceil(width + pad * 2);
     layer.height = SKY_H + 8;
     const c = layer.getContext('2d');
+    // Draw in normal world coordinates, but on a small canvas that only covers
+    // the house. A full-map canvas would be 200,000 pixels wide.
+    const layerOffsetX = x0 - pad;
+    c.translate(-layerOffsetX, 0);
     const glowPoints = [];
     let chimney = null;
 
@@ -1051,23 +1083,30 @@
     // ---- Shatter pieces for the collapse animation ----
     const pieceTop = chimney ? Math.min(roofTop, chimney.y - 4) : roofTop;
     const roofPieceH = roofBase + 4 - pieceTop;
+    const piece = (sx, sy, sw, sh) => ({
+      sx: sx - layerOffsetX,
+      sy,
+      sw,
+      sh,
+      x: sx + sw / 2,
+      y: sy + sh / 2,
+    });
     const pieces = [
-      { sx: roofX0, sy: pieceTop, sw: midX - roofX0, sh: roofPieceH },
-      { sx: midX, sy: pieceTop, sw: roofX1 - midX, sh: roofPieceH },
+      piece(roofX0, pieceTop, midX - roofX0, roofPieceH),
+      piece(midX, pieceTop, roofX1 - midX, roofPieceH),
     ];
     const lowerTop = wallTop + floorH;
     const lowerH = baseY + 3 - lowerTop;
 
     if (floors === 2) {
-      pieces.push({ sx: x0, sy: wallTop, sw: width / 2, sh: floorH });
-      pieces.push({ sx: x0 + width / 2, sy: wallTop, sw: width / 2, sh: floorH });
+      pieces.push(piece(x0, wallTop, width / 2, floorH));
+      pieces.push(piece(x0 + width / 2, wallTop, width / 2, floorH));
     }
-    pieces.push({ sx: x0, sy: lowerTop, sw: width * 0.34, sh: lowerH });
-    pieces.push({ sx: x0 + width * 0.34, sy: lowerTop, sw: width * 0.32, sh: lowerH });
-    pieces.push({ sx: x0 + width * 0.66, sy: lowerTop, sw: width * 0.34, sh: lowerH });
+    pieces.push(piece(x0, lowerTop, width * 0.34, lowerH));
+    pieces.push(piece(x0 + width * 0.34, lowerTop, width * 0.32, lowerH));
+    pieces.push(piece(x0 + width * 0.66, lowerTop, width * 0.34, lowerH));
 
-    // Source rectangles are exact slices of the pre-rendered house layer.
-    return { layer, glowPoints, chimney, pieces, baseY, x0, x1, width, midX };
+    return { layer, layerOffsetX, glowPoints, chimney, pieces, baseY, x0, x1, width, midX };
   }
 
   // -------------------------------------------------------------------------
@@ -1368,41 +1407,68 @@
     }
   }
 
-  function renderTerrain() {
-    if (!terrainCtx || !currentLevel) return;
-    const c = terrainCtx;
-    c.clearRect(0, 0, W, H);
-    for (let y = GROUND_ROW; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
+  function buildTerrainChunk(cx, cy) {
+    const key = `${cx},${cy}`;
+    const canvas = document.createElement('canvas');
+    canvas.width = CHUNK_W;
+    canvas.height = CHUNK_H;
+    const c = canvas.getContext('2d');
+    c.translate(-cx * CHUNK_W, -cy * CHUNK_H);
+    const x0 = cx * CHUNK_COLS;
+    const x1 = Math.min(COLS - 1, x0 + CHUNK_COLS - 1);
+    const y0 = Math.max(GROUND_ROW, cy * CHUNK_ROWS);
+    const y1 = Math.min(ROWS - 1, (cy + 1) * CHUNK_ROWS - 1);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         if (currentLevel.dug[y][x]) drawTunnelCell(c, x, y, currentLevel);
         else if (currentLevel.tiles[y][x] === 'rock') drawRockTile(c, x, y, currentLevel);
         else drawDirtTile(c, x, y, currentLevel);
       }
     }
+    terrainChunks.delete(key);
+    terrainChunks.set(key, canvas);
+    while (terrainChunks.size > CHUNK_CACHE_LIMIT) {
+      terrainChunks.delete(terrainChunks.keys().next().value);
+    }
+    return canvas;
+  }
+
+  function drawTerrainChunks() {
+    if (!currentLevel) return;
+    const lastCx = Math.floor((COLS - 1) / CHUNK_COLS);
+    const lastCy = Math.floor((ROWS - 1) / CHUNK_ROWS);
+    const cx0 = Math.floor(camX / CHUNK_W);
+    const cx1 = Math.min(lastCx, Math.floor((camX + VIEW_W) / CHUNK_W));
+    const cy0 = Math.max(0, Math.floor(camY / CHUNK_H));
+    const cy1 = Math.min(lastCy, Math.floor((camY + VIEW_H) / CHUNK_H));
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const key = `${cx},${cy}`;
+        const chunk = terrainChunks.get(key) || buildTerrainChunk(cx, cy);
+        ctx.drawImage(chunk, cx * CHUNK_W, cy * CHUNK_H);
+      }
+    }
+  }
+
+  function invalidateTerrain(x, y) {
+    terrainChunks.delete(`${Math.floor(x / CHUNK_COLS)},${Math.floor(y / CHUNK_ROWS)}`);
+  }
+
+  function clearTerrainCache() {
+    terrainChunks.clear();
   }
 
   // -------------------------------------------------------------------------
   // Sky, landscape and house drawing
   // -------------------------------------------------------------------------
 
-  const STAR_COUNT = Math.max(34, Math.round((34 * W) / 960));
-  const STARS = Array.from({ length: STAR_COUNT }, (_, i) => ({
-    x: hash2(i, 11, 3) * W,
-    y: 4 + hash2(i, 23, 5) * 52,
-    size: 0.6 + hash2(i, 31, 7) * 1.4,
-    phase: hash2(i, 41, 9) * Math.PI * 2,
-    speed: 0.5 + hash2(i, 51, 11) * 1.7,
-    alpha: 0.2 + hash2(i, 61, 13) * 0.4,
-  }));
-
+  const STAR_SPACING = 38;
+  const CLOUD_PERIOD = 1200;
   const CLOUDS = [
-    { x: 60, y: 25, w: 74, speed: 4.2, alpha: 0.15 },
-    { x: 300, y: 16, w: 62, speed: 3.4, alpha: 0.11 },
-    { x: 560, y: 38, w: 88, speed: 4.8, alpha: 0.13 },
-    { x: 850, y: 22, w: 78, speed: 3.2, alpha: 0.14 },
-    { x: 1120, y: 36, w: 95, speed: 5.0, alpha: 0.12 },
-    { x: 1380, y: 18, w: 72, speed: 3.8, alpha: 0.14 },
-    { x: 1610, y: 32, w: 82, speed: 4.3, alpha: 0.12 },
+    { offset: 80, y: 25, w: 74, speed: 4.2, alpha: 0.15 },
+    { offset: 420, y: 16, w: 62, speed: 3.4, alpha: 0.11 },
+    { offset: 760, y: 38, w: 88, speed: 4.8, alpha: 0.13 },
+    { offset: 1030, y: 22, w: 78, speed: 3.2, alpha: 0.14 },
   ];
 
   function drawCloud(x, y, w, alpha) {
@@ -1417,54 +1483,79 @@
   }
 
   function drawSky(t) {
+    // Only paint the slice of sky that can actually be on screen. The same
+    // functions work at x = 14 or x = 199,000 without looping across the map.
+    const skyLeft = camX - 20;
+    const skyWidth = VIEW_W + 40;
     const sky = ctx.createLinearGradient(0, 0, 0, SKY_H);
     sky.addColorStop(0, '#101a2f');
     sky.addColorStop(0.5, '#394665');
     sky.addColorStop(0.82, '#a9655a');
     sky.addColorStop(1, '#e79b5e');
     ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, W, SKY_H + 1);
+    ctx.fillRect(skyLeft, 0, skyWidth, SKY_H + 1);
 
-    for (const star of STARS) {
-      const a = star.alpha * (0.55 + 0.45 * Math.sin(t * star.speed + star.phase));
+    const firstStar = Math.floor((camX - 20) / STAR_SPACING) - 1;
+    const lastStar = Math.ceil((camX + VIEW_W + 20) / STAR_SPACING) + 1;
+    for (let i = firstStar; i <= lastStar; i++) {
+      const sx = i * STAR_SPACING + hash2(i, 11, 3) * STAR_SPACING;
+      const sy = 4 + hash2(i, 23, 5) * 52;
+      const size = 0.6 + hash2(i, 31, 7) * 1.4;
+      const phase = hash2(i, 41, 9) * Math.PI * 2;
+      const speed = 0.5 + hash2(i, 51, 11) * 1.7;
+      const alpha = 0.2 + hash2(i, 61, 13) * 0.4;
+      const a = alpha * (0.55 + 0.45 * Math.sin(t * speed + phase));
       ctx.fillStyle = `rgba(255, 242, 224, ${a})`;
       ctx.beginPath();
-      ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+      ctx.arc(sx, sy, size, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    const sunX = W * 0.33;
+    // The sun hangs over the destination house, so the long walk ends in a sunset.
+    const sunX = currentLevel && currentLevel.meta ? currentLevel.meta.midX - 250 : camX + VIEW_W * 0.45;
     const sunY = 88;
-    const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 130);
-    glow.addColorStop(0, 'rgba(255, 205, 130, 0.3)');
-    glow.addColorStop(0.45, 'rgba(255, 175, 100, 0.1)');
-    glow.addColorStop(1, 'rgba(255, 170, 90, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, W, SKY_H);
-    ctx.fillStyle = '#ffd399';
-    ctx.beginPath();
-    ctx.arc(sunX, sunY, 23, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255, 239, 200, 0.55)';
-    ctx.beginPath();
-    ctx.arc(sunX - 6, sunY - 6, 10, 0, Math.PI * 2);
-    ctx.fill();
-
-    for (const cloud of CLOUDS) {
-      const x = ((cloud.x + t * cloud.speed) % (W + cloud.w * 2)) - cloud.w;
-      drawCloud(x, cloud.y, cloud.w, cloud.alpha);
+    if (sunX > camX - 150 && sunX < camX + VIEW_W + 150) {
+      const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 130);
+      glow.addColorStop(0, 'rgba(255, 205, 130, 0.3)');
+      glow.addColorStop(0.45, 'rgba(255, 175, 100, 0.1)');
+      glow.addColorStop(1, 'rgba(255, 170, 90, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(skyLeft, 0, skyWidth, SKY_H);
+      ctx.fillStyle = '#ffd399';
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 23, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 239, 200, 0.55)';
+      ctx.beginPath();
+      ctx.arc(sunX - 6, sunY - 6, 10, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // Layered dusk hills running the full length of the neighborhood.
+    const cloudLeft = camX - 140;
+    const cloudRight = camX + VIEW_W + 140;
+    for (const cloud of CLOUDS) {
+      const drift = (cloud.offset + t * cloud.speed) % CLOUD_PERIOD;
+      const firstCopy = Math.floor((cloudLeft - drift) / CLOUD_PERIOD);
+      const lastCopy = Math.ceil((cloudRight - drift) / CLOUD_PERIOD);
+      for (let k = firstCopy; k <= lastCopy; k++) {
+        const x = k * CLOUD_PERIOD + drift;
+        drawCloud(x, cloud.y, cloud.w, cloud.alpha);
+      }
+    }
+
+    // Layered dusk hills, sampled only across the visible span.
+    const hillStart = Math.max(0, Math.floor((camX - 24) / 12) * 12);
+    const hillEnd = Math.min(W, camX + VIEW_W + 24);
     const drawHillLayer = (fill, base, amp1, freq1, phase1, amp2, freq2, phase2) => {
+      const heightAt = (x) => base - amp1 * Math.sin(x * freq1 + phase1) - amp2 * Math.sin(x * freq2 + phase2);
       ctx.fillStyle = fill;
       ctx.beginPath();
-      ctx.moveTo(0, SKY_H);
-      ctx.lineTo(0, base - amp1 * Math.sin(phase1) - amp2 * Math.sin(phase2));
-      for (let x = 12; x <= W; x += 12) {
-        ctx.lineTo(x, base - amp1 * Math.sin(x * freq1 + phase1) - amp2 * Math.sin(x * freq2 + phase2));
+      ctx.moveTo(hillStart, SKY_H);
+      ctx.lineTo(hillStart, heightAt(hillStart));
+      for (let x = hillStart + 12; x <= hillEnd; x += 12) {
+        ctx.lineTo(x, heightAt(x));
       }
-      ctx.lineTo(W, SKY_H);
+      ctx.lineTo(hillEnd, SKY_H);
       ctx.closePath();
       ctx.fill();
     };
@@ -1606,21 +1697,25 @@
     ctx.restore();
   }
 
-  const TREE_SPOTS = [
-    { x: 150, scale: 1.00, flip: false },
-    { x: 350, scale: 0.86, flip: true },
-    { x: 545, scale: 0.95, flip: false },
-    { x: 760, scale: 0.88, flip: true },
-    { x: 945, scale: 0.98, flip: false },
-    { x: 1085, scale: 0.86, flip: true },
-    { x: 1620, scale: 0.95, flip: true },
-    { x: 1725, scale: 0.86, flip: false },
-  ];
+  // Trees are generated deterministically for the span around the camera, so
+  // the same spots appear at the same world x without storing 5,000 columns.
+  const TREE_SPACING = 186;
 
   function drawSurfaceDecor(t) {
     if (!currentLevel) return;
-    for (const spot of TREE_SPOTS) {
-      drawTree(spot.x, SKY_H + 2, spot.scale, t, spot.flip);
+    const left = camX - 80;
+    const right = camX + VIEW_W + 80;
+    const firstTree = Math.floor(left / TREE_SPACING) - 1;
+    const lastTree = Math.ceil(right / TREE_SPACING) + 1;
+    const houseClearLeft = currentLevel.houseX0 - 44;
+    const houseClearRight = currentLevel.houseX1 + 44;
+    for (let i = firstTree; i <= lastTree; i++) {
+      const x = i * TREE_SPACING + 50 + hash2(i, 3, 9) * 86;
+      if (x < 120 || x > W - 70) continue;
+      if (x > houseClearLeft && x < houseClearRight) continue;
+      const scale = 0.84 + hash2(i, 17, 5) * 0.16;
+      const flip = hash2(i, 29, 7) > 0.5;
+      drawTree(x, SKY_H + 2, scale, t, flip);
     }
     drawSiteSign(t);
     drawBush(currentLevel.houseX0 - 7, SKY_H, 0.9, t);
@@ -1669,7 +1764,7 @@
     const meta = currentLevel.meta;
     if (!currentLevel.houseDestroyed) {
       const shake = houseShake(t);
-      ctx.drawImage(meta.layer, shake.x, shake.y);
+      ctx.drawImage(meta.layer, meta.layerOffsetX + shake.x, shake.y);
       drawWindowGlow(t, meta.glowPoints, shake.x, shake.y);
       drawChimneySmoke(t, meta.chimney, shake.x, shake.y);
     } else {
@@ -1701,25 +1796,42 @@
 
   function drawDangerZone(t) {
     if (!currentLevel || currentLevel.houseDestroyed || plantedCount === 0) return;
+    const planted = currentLevel.targets.filter((target) => target.planted);
+    if (!planted.length) return;
+    // Only cells near a planted charge can be red; never scan all 5,000 columns.
+    let minTX = Infinity;
+    let maxTX = -Infinity;
+    let minTY = Infinity;
+    let maxTY = -Infinity;
+    for (const target of planted) {
+      minTX = Math.min(minTX, target.x);
+      maxTX = Math.max(maxTX, target.x);
+      minTY = Math.min(minTY, target.y);
+      maxTY = Math.max(maxTY, target.y);
+    }
+    const pad = 6;
+    const x0 = Math.max(0, minTX - pad);
+    const x1 = Math.min(COLS - 1, maxTX + pad);
+    const y0 = Math.max(GROUND_ROW, minTY - pad);
+    const y1 = Math.min(ROWS - 1, maxTY + pad);
     const isFuse = state === 'fuse';
     const pulse = 0.5 + 0.5 * Math.sin(t * (isFuse ? 7.5 : 2.2));
+    const pattern = ctx.createPattern(dangerPattern, 'repeat');
     ctx.save();
-    for (let y = GROUND_ROW; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         if (currentLevel.tiles[y][x] === 'rock') continue;
-        const px = cellPX(x);
-        const py = cellPX(y);
-        if (!isInDangerAt(px, py)) continue;
-        const x0 = x * TILE;
-        const y0 = y * TILE;
+        if (!isInDangerAt(cellPX(x), cellPX(y))) continue;
+        const px = x * TILE;
+        const py = y * TILE;
         ctx.fillStyle = isFuse
           ? `rgba(255, 69, 54, ${0.1 + 0.08 * pulse})`
           : 'rgba(255, 69, 54, 0.062)';
-        ctx.fillRect(x0 + 1, y0 + 1, TILE - 2, TILE - 2);
+        ctx.fillRect(px + 1, py + 1, TILE - 2, TILE - 2);
         ctx.save();
         ctx.globalAlpha = isFuse ? 0.5 + 0.2 * pulse : 0.19;
-        ctx.fillStyle = ctx.createPattern(dangerPattern, 'repeat');
-        ctx.fillRect(x0 + 1, y0 + 1, TILE - 2, TILE - 2);
+        ctx.fillStyle = pattern;
+        ctx.fillRect(px + 1, py + 1, TILE - 2, TILE - 2);
         ctx.restore();
       }
     }
@@ -1792,11 +1904,15 @@
 
   function drawItems(t) {
     if (!currentLevel) return;
-    for (let y = GROUND_ROW; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const item = currentLevel.items[y][x];
-        if (!item || currentLevel.dug[y][x]) continue;
-        const cx = cellPX(x);
+    const minX = Math.floor((camX - 40) / TILE);
+    const maxX = Math.ceil((camX + VIEW_W + 40) / TILE);
+    const minY = Math.max(GROUND_ROW, Math.floor((camY - 40) / TILE));
+    const maxY = Math.min(ROWS - 1, Math.ceil((camY + VIEW_H + 40) / TILE));
+    for (const [x, y] of currentLevel.itemCoords) {
+      if (x < minX || x > maxX || y < minY || y > maxY) continue;
+      const item = currentLevel.items[y][x];
+      if (!item || currentLevel.dug[y][x]) continue;
+      const cx = cellPX(x);
         const cy = cellPX(y) + Math.sin(t * 2.3 + x * 0.7 + y * 0.9) * 1.7;
         const isGem = item === 'gem';
 
@@ -1884,7 +2000,6 @@
         }
         ctx.restore();
       }
-    }
   }
 
   function drawBombs(t) {
@@ -2590,8 +2705,8 @@
     if (!currentLevel) return;
     const meta = currentLevel.meta;
     housePieces = meta.pieces.map((r, i) => {
-      const cx = r.sx + r.sw / 2;
-      const cy = r.sy + r.sh / 2;
+      const cx = r.x;
+      const cy = r.y;
       const dir = cx < meta.midX ? -1 : 1;
       return {
         sx: r.sx,
@@ -2794,7 +2909,7 @@
     ctx.translate(-camX + shakeX, -camY + shakeY);
 
     drawSky(t);
-    ctx.drawImage(terrainCanvas, 0, 0);
+    drawTerrainChunks();
     drawSurfaceDecor(t);
     drawHouse(t);
     drawTargets(t);
@@ -2838,7 +2953,9 @@
 
     const toRight = houseCenter > rightEdge;
     const dir = toRight ? 1 : -1;
-    const label = 'HOUSE';
+    const pp = player ? playerPixel() : { x: camX };
+    const blocksLeft = Math.max(0, Math.round(Math.abs(houseCenter - pp.x) / TILE));
+    const label = blocksLeft > 0 ? `HOUSE ${blocksLeft}` : 'HOUSE';
     ctx.save();
     ctx.font = `800 12px ${FONT_BODY}`;
     const tw = ctx.measureText(label).width;
@@ -2878,8 +2995,7 @@
 
   const dom = {};
   let ctx = null;
-  let terrainCanvas = null;
-  let terrainCtx = null;
+  const terrainChunks = new Map();
   let dangerPattern = null;
 
   let state = 'menu';
@@ -2910,6 +3026,7 @@
   let camX = CAMERA_LEFT_BIAS;
   let camY = 0;
   let bumpCooldown = 0;
+  let lastMoveSfxAt = -1e9;
   let pausedFrom = null;
   let soundEnabled = true;
   let visualTime = 0;
@@ -2989,7 +3106,7 @@
 
   function updateCamera(dt) {
     const target = cameraTarget();
-    const k = 1 - Math.exp(-dt * 7.5);
+    const k = 1 - Math.exp(-dt * CAMERA_FOLLOW_RATE);
     camX += (target.x - camX) * k;
     camY += (target.y - camY) * k;
     if (Math.abs(target.x - camX) < 0.05) camX = target.x;
@@ -3213,7 +3330,7 @@
     dom.fuseBanner.classList.remove('is-safe');
     dom.toast.classList.remove('is-visible');
     window.clearTimeout(toastTimer);
-    renderTerrain();
+    clearTerrainCache();
     updateHUD();
     updateSidePanel();
     refreshStanding();
@@ -3466,15 +3583,18 @@
     dugCount++;
     const px = cellPX(x);
     const py = cellPX(y);
-    dirtBurst(px, py, 6);
+    dirtBurst(px, py, 4);
     if (!reduceMotion) shake = Math.max(shake, 1.1);
-    sfx.dig();
+    if (visualTime - lastMoveSfxAt >= 0.06) {
+      sfx.dig();
+      lastMoveSfxAt = visualTime;
+    }
     score += 1;
 
     const item = currentLevel.items[y][x];
     if (item) collectItem(x, y, item);
 
-    renderTerrain();
+    invalidateTerrain(x, y);
     updateHUD();
   }
 
@@ -3501,7 +3621,10 @@
     player.facing = dirName;
     player.digStep = !wasDug;
     player.stepParity ^= 1;
-    if (wasDug) sfx.step();
+    if (wasDug && visualTime - lastMoveSfxAt >= 0.06) {
+      sfx.step();
+      lastMoveSfxAt = visualTime;
+    }
 
     bumpCooldown = 0;
     standingTarget = -1;
@@ -3524,18 +3647,25 @@
 
   function updateMovement(dt) {
     const speed = state === 'fuse' ? 1.1 : 1;
-    if (player.moving) {
-      player.t += dt * speed;
-      if (player.t >= player.duration) {
+    // Treat frame time as a travel budget so a fast 5,000-block dig can complete
+    // more than one cell in a frame instead of stalling on slow frames.
+    let budget = dt * speed;
+    if (bumpCooldown > 0) bumpCooldown -= dt;
+
+    for (let guard = 0; guard < 12; guard++) {
+      if (player.moving) {
+        const left = player.duration - player.t;
+        if (budget < left) {
+          player.t += budget;
+          break;
+        }
+        budget -= left;
         player.t = player.duration;
         player.moving = false;
         player.digStep = false;
       }
-    }
+      if (!inputs.length) break;
 
-    if (bumpCooldown > 0) bumpCooldown -= dt;
-
-    if (!player.moving && inputs.length) {
       let started = false;
       for (let i = inputs.length - 1; i >= 0; i--) {
         if (startStep(inputs[i].dir)) {
@@ -3543,7 +3673,11 @@
           break;
         }
       }
-      if (!started) bumpInto(inputs[inputs.length - 1].dir);
+      if (!started) {
+        bumpInto(inputs[inputs.length - 1].dir);
+        break;
+      }
+      if (budget <= 0) break;
     }
   }
 
@@ -3989,7 +4123,7 @@
       dugCount++;
       const item = currentLevel.items[y][x];
       if (item) collectItem(x, y, item);
-      renderTerrain();
+      invalidateTerrain(x, y);
     }
     player.cx = x;
     player.cy = y;
@@ -4025,6 +4159,7 @@
           best,
           hearts,
           timeLeft,
+          timeLimit: currentLevel ? currentLevel.timeLimit : 0,
           fuseTimer,
           fuseSafe,
           explosionTimer,
@@ -4101,10 +4236,6 @@
   function init() {
     cacheDom();
     ctx = dom.game.getContext('2d');
-    terrainCanvas = document.createElement('canvas');
-    terrainCanvas.width = W;
-    terrainCanvas.height = H;
-    terrainCtx = terrainCanvas.getContext('2d');
     dangerPattern = makeDangerPattern();
 
     best = Math.max(0, Math.floor(loadNumber(SAVE_BEST, 0)));
