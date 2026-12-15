@@ -27,6 +27,9 @@
   const GROUND_ROW = 3;
   const START_COL = 1;
   const START_ROW = GROUND_ROW;
+  // Push the house well past the middle of the wide map so the walk from the
+  // entrance is a proper sideways expedition.
+  const HOUSE_RIGHT_SHIFT = 12;
   const MAX_HEARTS = 3;
   const FUSE_TIME = 5.5;
   const BLAST_RADIUS = 4.25;
@@ -463,7 +466,7 @@
     const base = HOUSE_STYLES[styleIndex];
     const targetCount = TARGET_COUNTS[Math.min(number - 1, TARGET_COUNTS.length - 1)];
     const width = Math.min(9, base.width + (cycle > 0 ? 1 : 0));
-    const houseLeft = Math.floor((COLS - width) / 2);
+    const houseLeft = Math.min(COLS - width - 4, Math.floor((COLS - width) / 2) + HOUSE_RIGHT_SHIFT);
     const houseRight = houseLeft + width - 1;
     const floors = base.floors;
     const seed = (Math.imul(number, 2654435761) ^ 0x9E3779B9) >>> 0;
@@ -1607,10 +1610,11 @@
     { x: 150, scale: 1.00, flip: false },
     { x: 350, scale: 0.86, flip: true },
     { x: 545, scale: 0.95, flip: false },
-    { x: 1105, scale: 0.95, flip: true },
-    { x: 1300, scale: 0.86, flip: false },
-    { x: 1500, scale: 1.00, flip: true },
-    { x: 1690, scale: 0.90, flip: false },
+    { x: 760, scale: 0.88, flip: true },
+    { x: 945, scale: 0.98, flip: false },
+    { x: 1085, scale: 0.86, flip: true },
+    { x: 1620, scale: 0.95, flip: true },
+    { x: 1725, scale: 0.86, flip: false },
   ];
 
   function drawSurfaceDecor(t) {
@@ -4012,6 +4016,7 @@
           rows: ROWS,
           worldW: W,
           worldH: H,
+          houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
           name: currentLevel ? currentLevel.name : '',
           player: player ? { cx: player.cx, cy: player.cy, moving: player.moving, facing: player.facing } : null,
           targets: currentLevel ? currentLevel.targets.map((t) => ({ x: t.x, y: t.y, planted: t.planted })) : [],
