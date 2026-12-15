@@ -1,0 +1,3881 @@
+/* ==========================================================================
+   Bomb the House — a 2D tunnel-digging game
+   No dependencies. Everything is drawn and synthesized in the browser.
+   ========================================================================== */
+(() => {
+  'use strict';
+
+  // -------------------------------------------------------------------------
+  // Constants
+  // -------------------------------------------------------------------------
+
+  const COLS = 24;
+  const ROWS = 18;
+  const TILE = 40;
+  const W = COLS * TILE;
+  const H = ROWS * TILE;
+  const SKY_H = 120;
+  const GROUND_ROW = 3;
+  const START_COL = 1;
+  const START_ROW = GROUND_ROW;
+  const MAX_HEARTS = 3;
+  const FUSE_TIME = 5.5;
+  const BLAST_RADIUS = 4.25;
+  const BLAST_RADIUS_PX = BLAST_RADIUS * TILE;
+  const WALK_TIME = 0.09;
+  const DIG_TIME = 0.135;
+  const EXPLOSION_DELAY = 2.35;
+  const SAVE_BEST = 'bombthehouse.best.v1';
+  const SAVE_SOUND = 'bombthehouse.sound.v1';
+
+  const TARGET_COUNTS = [2, 3, 3, 4, 4, 5];
+  const TARGET_ROWS = {
+    2: [8, 11],
+    3: [6, 9, 12],
+    4: [6, 8, 11, 13],
+    5: [6, 8, 10, 12, 14],
+  };
+
+  const DIRS = {
+    up: { x: 0, y: -1 },
+    down: { x: 0, y: 1 },
+    left: { x: -1, y: 0 },
+    right: { x: 1, y: 0 },
+  };
+
+  const KEY_DIRS = {
+    ArrowUp: 'up',
+    KeyW: 'up',
+    ArrowDown: 'down',
+    KeyS: 'down',
+    ArrowLeft: 'left',
+    KeyA: 'left',
+    ArrowRight: 'right',
+    KeyD: 'right',
+  };
+
+  const FONT_DISPLAY = '"Arial Black", Impact, "Trebuchet MS", sans-serif';
+  const FONT_BODY = '"Trebuchet MS", "Segoe UI", sans-serif';
+  const FONT_MONO = '"Consolas", "Courier New", monospace';
+
+  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  // -------------------------------------------------------------------------
+  // House styles
+  // -------------------------------------------------------------------------
+
+  const HOUSE_STYLES = [
+    {
+      name: 'The Gingerbread Cottage',
+      desc: 'Two weak spots, one smug little chimney, and absolutely no idea what is coming.',
+      width: 6, floors: 1,
+      roof: '#c9482f', roofDark: '#8f2d1c', roofLight: '#e26a46',
+      wall: '#f2ddb5', wallDark: '#cfaf80', trim: '#7b492a', trimLight: '#fbf0dd',
+      door: '#6a3a21', doorDark: '#472414', doorLight: '#8e5433',
+      shutters: '#6f8a5b', brick: false, siding: true, timber: false,
+      roofKind: 'gable', doorRatio: 0.5, chimney: true, chimneySide: 'right', flowerBoxes: true,
+    },
+    {
+      name: "The Nosy Neighbor's Bungalow",
+      desc: 'She has been watching your every move through those curtains. Time to redecorate.',
+      width: 7, floors: 1,
+      roof: '#2f7d78', roofDark: '#1d5551', roofLight: '#4b9a93',
+      wall: '#edd9aa', wallDark: '#cfb681', trim: '#244f4c', trimLight: '#fbf1df',
+      door: '#245f5b', doorDark: '#173f3c', doorLight: '#3a817b',
+      shutters: '#2f7d78', brick: false, siding: true, timber: false,
+      roofKind: 'gable', doorRatio: 0.36, chimney: false, chimneySide: 'right', flowerBoxes: true,
+    },
+    {
+      name: "The Taxman's Townhouse",
+      desc: 'Brick by brick, this one is long overdue for a write-off.',
+      width: 7, floors: 2,
+      roof: '#3b4c72', roofDark: '#232f4b', roofLight: '#586b96',
+      wall: '#b45f42', wallDark: '#8e482f', trim: '#f0dfc8', trimLight: '#fbf2e4',
+      door: '#2e2a2a', doorDark: '#1c1919', doorLight: '#4b4341',
+      shutters: '#2b3854', brick: true, siding: false, timber: false,
+      roofKind: 'hip', doorRatio: 0.5, chimney: true, chimneySide: 'left', flowerBoxes: false,
+    },
+    {
+      name: "The HOA President's Hideout",
+      desc: 'The lawn is immaculate. The paint is approved. The foundation… less so.',
+      width: 8, floors: 2,
+      roof: '#a94e2c', roofDark: '#73301a', roofLight: '#c96a44',
+      wall: '#eee1c7', wallDark: '#cbb692', trim: '#2f5a53', trimLight: '#fbf2e1',
+      door: '#2d5b55', doorDark: '#1c3b37', doorLight: '#4d7b74',
+      shutters: '#385f57', brick: false, siding: true, timber: false,
+      roofKind: 'gable', doorRatio: 0.38, chimney: true, chimneySide: 'right', flowerBoxes: true,
+    },
+    {
+      name: "The Landlord's Lodge",
+      desc: 'He never fixed the damp. You are about to fix the whole building.',
+      width: 8, floors: 2,
+      roof: '#2e5b3a', roofDark: '#1c3c25', roofLight: '#46774f',
+      wall: '#c6925e', wallDark: '#9c6c40', trim: '#3a2619', trimLight: '#f4e7d0',
+      door: '#4f2f1d', doorDark: '#321b0f', doorLight: '#71472e',
+      shutters: '#355538', brick: false, siding: false, timber: true,
+      roofKind: 'gable', doorRatio: 0.62, chimney: true, chimneySide: 'left', flowerBoxes: false,
+    },
+    {
+      name: "The Developer's McMansion",
+      desc: 'Too many gables, too many windows, and one very satisfying weak point.',
+      width: 9, floors: 2,
+      roof: '#504568', roofDark: '#342b49', roofLight: '#6f6289',
+      wall: '#e9e0d4', wallDark: '#c5b7a5', trim: '#7b2c2e', trimLight: '#faf3ea',
+      door: '#782c2c', doorDark: '#4f1a1b', doorLight: '#9e4746',
+      shutters: '#514668', brick: false, siding: false, timber: false,
+      roofKind: 'hip', doorRatio: 0.5, chimney: true, chimneySide: 'right', flowerBoxes: false,
+    },
+    {
+      name: "The Mayor's Mansion",
+      desc: 'Five weak spots and a suspicious amount of gold under the rose garden.',
+      width: 9, floors: 2,
+      roof: '#7a2e31', roofDark: '#4d1a1c', roofLight: '#9a4746',
+      wall: '#d7c5a3', wallDark: '#b29f7d', trim: '#eadbc3', trimLight: '#fbf2e2',
+      door: '#263b50', doorDark: '#162636', doorLight: '#405a75',
+      shutters: '#5a292b', brick: true, siding: false, timber: false,
+      roofKind: 'hip', doorRatio: 0.5, chimney: true, chimneySide: 'left', flowerBoxes: false,
+    },
+    {
+      name: 'The Cookie-Cutter Palace',
+      desc: 'They built it in a weekend. You can unbuild it in about a minute.',
+      width: 8, floors: 2,
+      roof: '#34495c', roofDark: '#1f2e3c', roofLight: '#526c82',
+      wall: '#f0e6d6', wallDark: '#cfc1ad', trim: '#d2602c', trimLight: '#fff8ef',
+      door: '#d2602c', doorDark: '#8c3c17', doorLight: '#ef8550',
+      shutters: '#34495c', brick: false, siding: true, timber: false,
+      roofKind: 'gable', doorRatio: 0.42, chimney: true, chimneySide: 'right', flowerBoxes: true,
+    },
+  ];
+
+  const TIPS = [
+    'Rock cannot be dug. If a tunnel dead-ends, try a different angle.',
+    'Gold adds 2 seconds and 50 points. Gems are worth 150 points and 4 extra seconds.',
+    'The fuse only starts after the final charge is planted. Leave yourself a clear way out.',
+    'You can keep digging during the fuse, but a tunnel you already dug is faster to run through.',
+    'Any tile outside the red blast zones is safe when the fuse hits zero.',
+    'Bombs are planted on weak spots only. Stand right on the glowing target to plant one.',
+    'Blast zones reach further than they look. Follow the red tiles and step off the edge before the timer runs out.',
+  ];
+
+  // -------------------------------------------------------------------------
+  // Small utilities
+  // -------------------------------------------------------------------------
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const pad3 = (n) => String(n).padStart(3, '0');
+  const fmt = (n) => Math.round(n).toLocaleString('en-US');
+
+  function formatTime(seconds) {
+    const s = Math.max(0, Math.ceil(seconds));
+    return `${pad2(Math.floor(s / 60))}:${pad2(s % 60)}`;
+  }
+
+  // Mirrors the CSS rule that reveals the on-screen D-pad. Keeping this in one
+  // place means hint text matches whichever controls the player can actually see.
+  function prefersTouchUi() {
+    if (window.matchMedia('(max-width: 760px)').matches) return true;
+    return window.matchMedia('(pointer: coarse) and (hover: none)').matches && window.innerWidth <= 1366;
+  }
+
+  function roman(n) {
+    const table = [[10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+    let out = '';
+    let value = n;
+    for (const [amount, symbol] of table) {
+      while (value >= amount) {
+        out += symbol;
+        value -= amount;
+      }
+    }
+    return out;
+  }
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function setText(node, value) {
+    if (node && node.textContent !== value) node.textContent = value;
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function next() {
+      a = (a + 0x6D2B79F5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function hash2(x, y, salt = 0) {
+    let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(salt | 0, 1442695041);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function cellKey(x, y) {
+    return `${x},${y}`;
+  }
+
+  function cellPX(cx) {
+    return cx * TILE + TILE / 2;
+  }
+
+  function isUnderground(x, y) {
+    return x >= 0 && x < COLS && y >= GROUND_ROW && y < ROWS;
+  }
+
+  function loadNumber(key, fallback = 0) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw === null || raw === '') return fallback;
+      const value = Number(raw);
+      return Number.isFinite(value) ? value : fallback;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  function saveValue(key, value) {
+    try {
+      window.localStorage.setItem(key, String(value));
+    } catch (err) {
+      /* private mode or storage disabled — the game is still fully playable */
+    }
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  function fillRoundRect(ctx, x, y, w, h, r, fill) {
+    roundRectPath(ctx, x, y, w, h, r);
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+
+  function shuffle(list, rng) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = list[i];
+      list[i] = list[j];
+      list[j] = tmp;
+    }
+    return list;
+  }
+
+  // -------------------------------------------------------------------------
+  // Sound (Web Audio, synthesized — no audio files)
+  // -------------------------------------------------------------------------
+
+  const sfx = (() => {
+    let ac = null;
+    let master = null;
+    let noiseBuffer = null;
+    let enabled = true;
+
+    function init() {
+      if (ac) {
+        if (ac.state === 'suspended') ac.resume().catch(() => {});
+        return;
+      }
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ac = new AC();
+        master = ac.createGain();
+        master.gain.value = 0.34;
+        master.connect(ac.destination);
+      } catch (err) {
+        ac = null;
+        master = null;
+      }
+    }
+
+    function ready() {
+      return enabled && ac && ac.state !== 'closed';
+    }
+
+    function tone(freq, dur, opts = {}) {
+      if (!ready()) return;
+      const { type = 'sine', vol = 0.2, when = 0, slideTo = null, attack = 0.006 } = opts;
+      try {
+        const t0 = ac.currentTime + when;
+        const osc = ac.createOscillator();
+        const g = ac.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(Math.max(20, freq), t0);
+        if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + attack);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(t0);
+        osc.stop(t0 + dur + 0.05);
+      } catch (err) {
+        /* audio is decorative — never let it break gameplay */
+      }
+    }
+
+    function noise(dur, opts = {}) {
+      if (!ready()) return;
+      const { vol = 0.2, when = 0, type = 'lowpass', freq = 800, q = 0.7, freqTo = null, attack = 0.005 } = opts;
+      try {
+        if (!noiseBuffer) {
+          const len = Math.floor(ac.sampleRate * 1.5);
+          noiseBuffer = ac.createBuffer(1, len, ac.sampleRate);
+          const data = noiseBuffer.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        }
+        const t0 = ac.currentTime + when;
+        const src = ac.createBufferSource();
+        src.buffer = noiseBuffer;
+        src.loop = true;
+        const filt = ac.createBiquadFilter();
+        filt.type = type;
+        filt.frequency.setValueAtTime(freq, t0);
+        filt.Q.value = q;
+        if (freqTo) filt.frequency.exponentialRampToValueAtTime(Math.max(30, freqTo), t0 + dur);
+        const g = ac.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t0 + attack);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        src.connect(filt);
+        filt.connect(g);
+        g.connect(master);
+        src.start(t0);
+        src.stop(t0 + dur + 0.06);
+      } catch (err) {
+        /* ignore audio errors */
+      }
+    }
+
+    return {
+      init,
+      setEnabled(value) {
+        enabled = !!value;
+      },
+      get enabled() {
+        return enabled;
+      },
+      click() {
+        tone(560, 0.045, { type: 'triangle', vol: 0.1 });
+      },
+      dig() {
+        noise(0.11, { vol: 0.16, freq: 380 + Math.random() * 260, freqTo: 150 });
+        tone(82 + Math.random() * 26, 0.09, { type: 'sine', vol: 0.13, slideTo: 44 });
+      },
+      step() {
+        noise(0.05, { vol: 0.04, freq: 300, freqTo: 170 });
+      },
+      bump() {
+        tone(96, 0.07, { type: 'square', vol: 0.075, slideTo: 54 });
+        noise(0.06, { vol: 0.09, freq: 180 });
+      },
+      no() {
+        tone(155, 0.12, { type: 'triangle', vol: 0.11, slideTo: 105 });
+      },
+      loot(kind) {
+        if (kind === 'gem') {
+          [659, 880, 1175, 1568].forEach((f, i) => tone(f, 0.11, { type: 'triangle', vol: 0.14, when: i * 0.052 }));
+        } else {
+          tone(880, 0.09, { type: 'triangle', vol: 0.14 });
+          tone(1318, 0.13, { type: 'triangle', vol: 0.13, when: 0.07 });
+        }
+      },
+      plant() {
+        tone(392, 0.08, { type: 'square', vol: 0.085 });
+        tone(587, 0.13, { type: 'square', vol: 0.085, when: 0.09 });
+        noise(0.08, { vol: 0.07, freq: 900, freqTo: 300 });
+      },
+      fuseBeep(progress) {
+        tone(640 + progress * 560, 0.07, { type: 'triangle', vol: 0.11 });
+      },
+      safe() {
+        tone(784, 0.09, { type: 'sine', vol: 0.12 });
+        tone(1047, 0.13, { type: 'sine', vol: 0.12, when: 0.085 });
+      },
+      explosion() {
+        noise(1.15, { vol: 0.4, freq: 1250, freqTo: 70, type: 'lowpass', q: 0.5 });
+        noise(0.32, { vol: 0.28, freq: 3200, type: 'bandpass', q: 0.6, when: 0.015 });
+        tone(92, 0.95, { type: 'sine', vol: 0.36, slideTo: 30 });
+        tone(58, 0.8, { type: 'triangle', vol: 0.17, slideTo: 26, when: 0.02 });
+      },
+      win() {
+        [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.2, { type: 'triangle', vol: 0.13, when: i * 0.085 }));
+      },
+      fail() {
+        [330, 262, 196].forEach((f, i) => tone(f, 0.23, { type: 'sawtooth', vol: 0.075, when: i * 0.14, slideTo: f * 0.75 }));
+      },
+    };
+  })();
+
+  // -------------------------------------------------------------------------
+  // Level generation
+  // -------------------------------------------------------------------------
+
+  function bfsReach(tiles) {
+    const seen = Array.from({ length: ROWS }, () => new Array(COLS).fill(false));
+    const queue = [[START_COL, START_ROW]];
+    seen[START_ROW][START_COL] = true;
+    for (let head = 0; head < queue.length; head++) {
+      const [x, y] = queue[head];
+      for (const dir of Object.values(DIRS)) {
+        const nx = x + dir.x;
+        const ny = y + dir.y;
+        if (!isUnderground(nx, ny) || seen[ny][nx] || tiles[ny][nx] === 'rock') continue;
+        seen[ny][nx] = true;
+        queue.push([nx, ny]);
+      }
+    }
+    return seen;
+  }
+
+  function allTargetsReachable(tiles, targets) {
+    const seen = bfsReach(tiles);
+    return targets.every((t) => seen[t.y][t.x]);
+  }
+
+  function buildLevel(number) {
+    const styleIndex = (number - 1) % HOUSE_STYLES.length;
+    const cycle = Math.floor((number - 1) / HOUSE_STYLES.length);
+    const base = HOUSE_STYLES[styleIndex];
+    const targetCount = TARGET_COUNTS[Math.min(number - 1, TARGET_COUNTS.length - 1)];
+    const width = Math.min(9, base.width + (cycle > 0 ? 1 : 0));
+    const houseLeft = Math.floor((COLS - width) / 2);
+    const houseRight = houseLeft + width - 1;
+    const floors = base.floors;
+    const seed = (Math.imul(number, 2654435761) ^ 0x9E3779B9) >>> 0;
+    const rng = mulberry32(seed);
+
+    const style = Object.assign({}, base);
+    const name = cycle > 0 ? `${base.name} — Mark ${roman(cycle + 1)}` : base.name;
+    const description = cycle > 0
+      ? `${base.desc} It is back, and the foundation is still questionable.`
+      : base.desc;
+
+    // Tile maps. Sky rows stay null; only rows GROUND_ROW..ROWS-1 are playable.
+    const tiles = Array.from({ length: ROWS }, (_, y) =>
+      Array.from({ length: COLS }, (_, x) => (y >= GROUND_ROW ? 'dirt' : null))
+    );
+    const dug = Array.from({ length: ROWS }, () => new Array(COLS).fill(false));
+    const items = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
+    dug[START_ROW][START_COL] = true;
+
+    // Weak spots: evenly spread across the house footprint and stepped down in depth.
+    const usableCols = [];
+    for (let x = houseLeft + 1; x <= houseRight - 1; x++) usableCols.push(x);
+    const cols = [];
+    for (let i = 0; i < targetCount; i++) {
+      const idx = Math.round((i * (usableCols.length - 1)) / Math.max(1, targetCount - 1));
+      cols.push(usableCols[idx]);
+    }
+    const rows = TARGET_ROWS[targetCount];
+    const targets = cols.map((x, i) => ({ x, y: rows[i], planted: false, index: i }));
+    for (const t of targets) tiles[t.y][t.x] = 'weak';
+
+    // Rocks: placed in small clusters, accepted only if every weak spot stays reachable.
+    const rockBudget = Math.min(34, 9 + number * 3 + cycle * 3);
+    let placedRocks = 0;
+    let attempts = 0;
+
+    function rockAllowed(x, y) {
+      if (x < 0 || x >= COLS || y < GROUND_ROW + 2 || y >= ROWS) return false;
+      if (tiles[y][x] !== 'dirt') return false;
+      if (x <= 3 && y <= 8) return false;
+      for (const t of targets) {
+        if (Math.abs(t.x - x) + Math.abs(t.y - y) <= 1) return false;
+      }
+      return true;
+    }
+
+    while (placedRocks < rockBudget && attempts < 2600) {
+      attempts++;
+      const sx = Math.floor(rng() * COLS);
+      const sy = GROUND_ROW + 2 + Math.floor(rng() * (ROWS - GROUND_ROW - 2));
+      if (!rockAllowed(sx, sy)) continue;
+      const clusterSize = 1 + (rng() < 0.46 ? 1 : 0) + (rng() < 0.2 ? 1 : 0);
+      const added = [];
+      let cx = sx;
+      let cy = sy;
+      for (let k = 0; k < clusterSize && placedRocks + added.length < rockBudget; k++) {
+        if (k > 0) {
+          const options = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+            .map(([dx, dy]) => [cx + dx, cy + dy])
+            .filter(([nx, ny]) => rockAllowed(nx, ny));
+          if (!options.length) break;
+          const pick = options[Math.floor(rng() * options.length)];
+          cx = pick[0];
+          cy = pick[1];
+        }
+        if (!rockAllowed(cx, cy)) continue;
+        tiles[cy][cx] = 'rock';
+        added.push([cx, cy]);
+      }
+      if (!added.length) continue;
+      if (!allTargetsReachable(tiles, targets)) {
+        for (const [rx, ry] of added) tiles[ry][rx] = 'dirt';
+        continue;
+      }
+      placedRocks += added.length;
+    }
+
+    // Loot: only on cells the player can actually reach.
+    const reachable = bfsReach(tiles);
+    const lootCandidates = [];
+    for (let y = GROUND_ROW; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        if (!reachable[y][x] || tiles[y][x] !== 'dirt') continue;
+        if (x === START_COL && y === START_ROW) continue;
+        if (Math.abs(x - START_COL) <= 1 && Math.abs(y - START_ROW) <= 1) continue;
+        if (targets.some((t) => Math.abs(t.x - x) + Math.abs(t.y - y) <= 1)) continue;
+        lootCandidates.push([x, y]);
+      }
+    }
+    shuffle(lootCandidates, rng);
+    const goldCount = Math.min(lootCandidates.length, 3 + targetCount);
+    const gemCount = Math.min(lootCandidates.length - goldCount, Math.min(3, 1 + Math.floor((number - 1) / 3)));
+    let cursor = 0;
+    for (let i = 0; i < goldCount; i++) {
+      const [x, y] = lootCandidates[cursor++];
+      items[y][x] = 'gold';
+    }
+    for (let i = 0; i < gemCount; i++) {
+      const [x, y] = lootCandidates[cursor++];
+      items[y][x] = 'gem';
+    }
+    const totalItems = goldCount + gemCount;
+
+    const timeLimit = Math.round(58 + targetCount * 9 + Math.min(number, 6) * 2);
+    const targetLookup = new Map(targets.map((t) => [cellKey(t.x, t.y), t.index]));
+
+    const level = {
+      number,
+      name,
+      description,
+      style,
+      floors,
+      houseLeft,
+      houseRight,
+      houseWidth: width,
+      houseX0: houseLeft * TILE,
+      houseX1: (houseRight + 1) * TILE,
+      start: { x: START_COL, y: START_ROW },
+      timeLimit,
+      totalItems,
+      targets,
+      targetLookup,
+      tiles,
+      dug,
+      items,
+      rng,
+      seed,
+      houseDestroyed: false,
+      meta: null,
+    };
+    level.meta = buildHouseLayer(level);
+    return level;
+  }
+
+  // -------------------------------------------------------------------------
+  // House artwork
+  // -------------------------------------------------------------------------
+
+  function buildHouseLayer(level) {
+    const style = level.style;
+    const floors = level.floors;
+    const x0 = level.houseLeft * TILE;
+    const x1 = (level.houseRight + 1) * TILE;
+    const width = x1 - x0;
+    const baseY = SKY_H - 2;
+    const wallH = floors === 1 ? 48 : 70;
+    const roofH = floors === 1 ? 42 : 36;
+    const wallTop = baseY - wallH;
+    const roofBase = wallTop;
+    const roofTop = roofBase - roofH;
+    const midX = x0 + width / 2;
+    const floorH = wallH / floors;
+    const overhang = 11;
+    const ridgeHalf = width * 0.28;
+
+    const layer = document.createElement('canvas');
+    layer.width = W;
+    layer.height = SKY_H + 8;
+    const c = layer.getContext('2d');
+    const glowPoints = [];
+    let chimney = null;
+
+    // Soft ground shadow.
+    c.save();
+    c.fillStyle = 'rgba(8, 5, 3, 0.3)';
+    c.beginPath();
+    c.ellipse(midX, baseY + 4, width / 2 + 18, 7, 0, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    // ---- Walls ----
+    c.save();
+    c.beginPath();
+    c.rect(x0, wallTop, width, wallH);
+    c.clip();
+    c.fillStyle = style.wall;
+    c.fillRect(x0, wallTop, width, wallH);
+
+    if (style.brick) {
+      c.strokeStyle = 'rgba(40, 18, 10, 0.18)';
+      c.lineWidth = 1;
+      let row = 0;
+      for (let y = wallTop + 5; y < baseY; y += 6, row++) {
+        c.beginPath();
+        c.moveTo(x0, y + 0.5);
+        c.lineTo(x1, y + 0.5);
+        c.stroke();
+        for (let xx = x0 + (row % 2 ? 6 : 12); xx < x1; xx += 13) {
+          c.beginPath();
+          c.moveTo(xx + 0.5, y);
+          c.lineTo(xx + 0.5, Math.min(y + 6, baseY));
+          c.stroke();
+        }
+      }
+    } else if (style.siding) {
+      for (let y = wallTop + 7; y < baseY; y += 7) {
+        c.fillStyle = 'rgba(0, 0, 0, 0.11)';
+        c.fillRect(x0, y, width, 1.3);
+        c.fillStyle = 'rgba(255, 255, 255, 0.055)';
+        c.fillRect(x0, y + 1.3, width, 0.9);
+      }
+    } else {
+      for (let i = 0; i < 16; i++) {
+        const hx = hash2(i, level.number, 501);
+        const hy = hash2(i, level.number, 733);
+        c.fillStyle = i % 2 ? 'rgba(0, 0, 0, 0.035)' : 'rgba(255, 255, 255, 0.035)';
+        c.beginPath();
+        c.ellipse(x0 + hx * width, wallTop + hy * wallH, 8 + hx * 12, 4 + hy * 7, hx * 3, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    if (style.timber) {
+      c.fillStyle = style.trim;
+      c.fillRect(x0, wallTop, 5, wallH);
+      c.fillRect(x1 - 5, wallTop, 5, wallH);
+      c.fillRect(midX - 3, wallTop, 6, wallH);
+      if (floors === 2) c.fillRect(x0, wallTop + floorH - 3, width, 5);
+      c.strokeStyle = style.trim;
+      c.lineWidth = 4;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(x0 + 7, wallTop + 6);
+      c.lineTo(x0 + width * 0.22, wallTop + floorH * 0.55);
+      c.stroke();
+      c.beginPath();
+      c.moveTo(x1 - 7, wallTop + 6);
+      c.lineTo(x1 - width * 0.22, wallTop + floorH * 0.55);
+      c.stroke();
+    } else {
+      c.fillStyle = style.trim;
+      c.fillRect(x0, wallTop, 5, wallH);
+      c.fillRect(x1 - 5, wallTop, 5, wallH);
+      if (floors === 2) {
+        c.fillRect(x0, wallTop + floorH - 2, width, 4);
+        c.fillStyle = 'rgba(0, 0, 0, 0.15)';
+        c.fillRect(x0, wallTop + floorH + 2, width, 1.5);
+      }
+    }
+
+    c.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    c.fillRect(x0, wallTop, width, 4);
+    c.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    c.fillRect(x0, wallTop + 4, width, 1);
+    c.fillStyle = 'rgba(40, 20, 10, 0.12)';
+    c.fillRect(x0, baseY - 12, width, 12);
+    c.restore();
+
+    // ---- Chimney (drawn before the roof so the roof overlaps it) ----
+    if (style.chimney) {
+      const cw = 15;
+      const ccx = style.chimneySide === 'left' ? x0 + width * 0.25 : x0 + width * 0.75;
+      const dx = Math.abs(ccx - midX);
+      const halfSpan = width / 2 + overhang;
+      let roofYAt;
+      if (style.roofKind === 'hip') {
+        roofYAt = dx <= ridgeHalf
+          ? roofTop
+          : roofTop + roofH * (dx - ridgeHalf) / Math.max(1, halfSpan - ridgeHalf);
+      } else {
+        roofYAt = roofTop + roofH * Math.min(1, dx / halfSpan);
+      }
+      const top = Math.max(7, roofYAt - 22);
+      c.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      c.fillRect(ccx - cw / 2 + 2, top + 3, cw, roofBase - top + 2);
+      c.fillStyle = '#8a5842';
+      c.fillRect(ccx - cw / 2, top, cw, roofBase - top + 3);
+      c.strokeStyle = 'rgba(40, 20, 12, 0.24)';
+      c.lineWidth = 1;
+      for (let yy = top + 6; yy < roofBase; yy += 6) {
+        c.beginPath();
+        c.moveTo(ccx - cw / 2, yy + 0.5);
+        c.lineTo(ccx + cw / 2, yy + 0.5);
+        c.stroke();
+      }
+      c.fillStyle = '#9c6b53';
+      c.fillRect(ccx - cw / 2, top, 4, roofBase - top + 3);
+      c.fillStyle = '#5d3a2b';
+      c.fillRect(ccx - cw / 2 - 3, top - 4, cw + 6, 5);
+      c.fillStyle = '#b17c62';
+      c.fillRect(ccx - cw / 2 - 3, top - 4, cw + 6, 1.5);
+      chimney = { x: ccx, y: top };
+    }
+
+    // ---- Roof ----
+    const roofX0 = x0 - overhang;
+    const roofX1 = x1 + overhang;
+
+    function traceRoof() {
+      c.beginPath();
+      c.moveTo(roofX0, roofBase);
+      if (style.roofKind === 'hip') {
+        c.lineTo(midX - ridgeHalf, roofTop);
+        c.lineTo(midX + ridgeHalf, roofTop);
+      } else {
+        c.lineTo(midX, roofTop);
+      }
+      c.lineTo(roofX1, roofBase);
+      c.closePath();
+    }
+
+    traceRoof();
+    c.fillStyle = style.roof;
+    c.fill();
+    c.save();
+    traceRoof();
+    c.clip();
+
+    // Plane shading.
+    if (style.roofKind === 'hip') {
+      c.fillStyle = 'rgba(255, 255, 255, 0.055)';
+      c.beginPath();
+      c.moveTo(midX - ridgeHalf, roofTop);
+      c.lineTo(midX - ridgeHalf, roofBase);
+      c.lineTo(roofX0, roofBase);
+      c.closePath();
+      c.fill();
+      c.fillStyle = 'rgba(0, 0, 0, 0.11)';
+      c.beginPath();
+      c.moveTo(midX + ridgeHalf, roofTop);
+      c.lineTo(midX + ridgeHalf, roofBase);
+      c.lineTo(roofX1, roofBase);
+      c.closePath();
+      c.fill();
+    } else {
+      c.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      c.beginPath();
+      c.moveTo(midX, roofTop);
+      c.lineTo(midX, roofBase);
+      c.lineTo(roofX0, roofBase);
+      c.closePath();
+      c.fill();
+      c.fillStyle = 'rgba(0, 0, 0, 0.1)';
+      c.beginPath();
+      c.moveTo(midX, roofTop);
+      c.lineTo(midX, roofBase);
+      c.lineTo(roofX1, roofBase);
+      c.closePath();
+      c.fill();
+    }
+
+    // Shingle rows.
+    let roofRow = 0;
+    for (let y = roofTop + 5; y < roofBase; y += 7, roofRow++) {
+      c.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      c.fillRect(roofX0, y, roofX1 - roofX0, 1.2);
+      for (let sx = roofX0 + (roofRow % 2 ? 3 : 8); sx < roofX1; sx += 10) {
+        c.fillStyle = 'rgba(0, 0, 0, 0.1)';
+        c.fillRect(sx, y, 1, 6);
+        c.fillStyle = 'rgba(255, 255, 255, 0.055)';
+        c.fillRect(sx + 1, y + 1.2, 1, 5);
+      }
+    }
+    c.restore();
+
+    traceRoof();
+    c.strokeStyle = style.roofDark;
+    c.lineWidth = 2;
+    c.lineJoin = 'round';
+    c.stroke();
+
+    // Ridge cap.
+    c.strokeStyle = style.roofLight;
+    c.lineWidth = 2.5;
+    c.lineCap = 'round';
+    c.beginPath();
+    if (style.roofKind === 'hip') {
+      c.moveTo(midX - ridgeHalf, roofTop + 1.2);
+      c.lineTo(midX + ridgeHalf, roofTop + 1.2);
+    } else {
+      c.moveTo(midX - 4, roofTop + 1.2);
+      c.lineTo(midX + 4, roofTop + 1.2);
+    }
+    c.stroke();
+
+    // Eave / fascia.
+    c.fillStyle = style.trim;
+    c.fillRect(x0 - 13, roofBase - 2, width + 26, 5);
+    c.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    c.fillRect(x0 - 13, roofBase + 3, width + 26, 2);
+    c.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    c.fillRect(x0 - 13, roofBase - 2, width + 26, 1);
+
+    // ---- Windows ----
+    const nSlots = width >= 360 ? 6 : width >= 280 ? 5 : 4;
+    const doorSlot = clamp(Math.round(style.doorRatio * (nSlots - 1)), 0, nSlots - 1);
+    const winW = floors === 1 ? 21 : 17;
+    const winH = floors === 1 ? 24 : 18;
+
+    function drawWindow(cx, cy, w, h, opts) {
+      const x = cx - w / 2;
+      const y = cy - h / 2;
+
+      if (opts.shutters) {
+        const sw = 5;
+        c.fillStyle = style.shutters;
+        c.fillRect(x - 3 - sw, y - 1, sw, h + 2);
+        c.fillRect(x + w + 3, y - 1, sw, h + 2);
+        c.fillStyle = 'rgba(0, 0, 0, 0.2)';
+        for (let yy = y + 3; yy < y + h; yy += 5) {
+          c.fillRect(x - 3 - sw + 1, yy, sw - 2, 1);
+          c.fillRect(x + w + 4, yy, sw - 2, 1);
+        }
+      }
+
+      // Shadow, frame, glass.
+      c.fillStyle = 'rgba(0, 0, 0, 0.18)';
+      fillRoundRect(c, x - 1.5, y - 0.5, w + 4.5, h + 4.5, 3, 'rgba(0, 0, 0, 0.18)');
+      fillRoundRect(c, x - 2, y - 2, w + 4, h + 4, 3, style.trimLight);
+
+      const glass = c.createLinearGradient(0, y, 0, y + h);
+      glass.addColorStop(0, '#ffe9ab');
+      glass.addColorStop(0.55, '#ffc76f');
+      glass.addColorStop(1, '#ff9f47');
+      c.fillStyle = glass;
+      c.fillRect(x, y, w, h);
+
+      // Reflection + curtains.
+      c.fillStyle = 'rgba(255, 255, 255, 0.2)';
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x + w * 0.58, y);
+      c.lineTo(x, y + h * 0.74);
+      c.closePath();
+      c.fill();
+      c.fillStyle = 'rgba(78, 38, 20, 0.28)';
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x + w * 0.24, y);
+      c.lineTo(x + w * 0.08, y + h * 0.7);
+      c.lineTo(x, y + h * 0.8);
+      c.closePath();
+      c.fill();
+      c.beginPath();
+      c.moveTo(x + w, y);
+      c.lineTo(x + w * 0.76, y);
+      c.lineTo(x + w * 0.92, y + h * 0.7);
+      c.lineTo(x + w, y + h * 0.8);
+      c.closePath();
+      c.fill();
+
+      // Crossbars.
+      c.fillStyle = style.trimLight;
+      c.fillRect(cx - 1, y, 2, h);
+      c.fillRect(x, cy - 1, w, 2);
+      c.strokeStyle = 'rgba(70, 38, 18, 0.35)';
+      c.lineWidth = 1;
+      c.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+
+      // Sill.
+      c.fillStyle = style.trimLight;
+      c.fillRect(x - 4, y + h + 2, w + 8, 3);
+      c.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      c.fillRect(x - 4, y + h + 5, w + 8, 1.5);
+
+      if (opts.flowerBox) {
+        c.fillStyle = '#5e3a22';
+        c.fillRect(x - 2, y + h + 6, w + 4, 4);
+        c.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        c.fillRect(x - 2, y + h + 6, w + 4, 1);
+        for (let i = 0; i < 5; i++) {
+          const fx = x + 2 + (i * (w - 4)) / 4;
+          c.fillStyle = i % 2 ? '#4d7f48' : '#659651';
+          c.beginPath();
+          c.arc(fx, y + h + 4.5, 2.4, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = i % 3 === 0 ? '#ffd36e' : '#ff8064';
+          c.beginPath();
+          c.arc(fx + 1, y + h + 4.2, 1.3, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+    }
+
+    for (let f = 0; f < floors; f++) {
+      const floorTop = wallTop + f * floorH;
+      const isGround = f === floors - 1;
+      for (let i = 0; i < nSlots; i++) {
+        if (isGround && i === doorSlot) continue;
+        const cx = x0 + ((i + 0.5) * width) / nSlots;
+        const cy = floorTop + floorH / 2 - (floors === 2 ? 2 : 3);
+        const useShutters = !!style.shutters && (!isGround || width >= 240);
+        drawWindow(cx, cy, winW, winH, {
+          shutters: useShutters,
+          flowerBox: isGround && !!style.flowerBoxes,
+        });
+        glowPoints.push({ x: cx, y: cy, w: winW, h: winH });
+      }
+    }
+
+    // ---- Door ----
+    const doorW = floors === 1 ? 28 : 27;
+    const doorH = floors === 1 ? 34 : 31;
+    const doorCx = x0 + ((doorSlot + 0.5) * width) / nSlots;
+    const doorX = doorCx - doorW / 2;
+    const doorY = baseY - 5 - doorH;
+
+    fillRoundRect(c, doorX - 3, doorY - 3, doorW + 6, doorH + 5, 3, 'rgba(0, 0, 0, 0.25)');
+    fillRoundRect(c, doorX - 3, doorY - 3, doorW + 6, doorH + 5, 3, style.trimLight);
+    fillRoundRect(c, doorX - 1, doorY - 1, doorW + 2, doorH + 2, 2, 'rgba(0, 0, 0, 0.2)');
+
+    const doorGrad = c.createLinearGradient(0, doorY, 0, doorY + doorH);
+    doorGrad.addColorStop(0, style.doorLight);
+    doorGrad.addColorStop(0.22, style.door);
+    doorGrad.addColorStop(1, style.doorDark);
+    fillRoundRect(c, doorX, doorY, doorW, doorH, 2, doorGrad);
+    c.strokeStyle = 'rgba(0, 0, 0, 0.34)';
+    c.lineWidth = 1;
+    roundRectPath(c, doorX + 0.5, doorY + 0.5, doorW - 1, doorH - 1, 2);
+    c.stroke();
+
+    // Small lit window near the top of the door.
+    c.fillStyle = 'rgba(255, 217, 142, 0.92)';
+    c.fillRect(doorCx - 4.5, doorY + 4, 9, 6.5);
+    c.strokeStyle = style.doorDark;
+    c.lineWidth = 1;
+    c.strokeRect(doorCx - 4.5, doorY + 4, 9, 6.5);
+    c.beginPath();
+    c.moveTo(doorCx, doorY + 4);
+    c.lineTo(doorCx, doorY + 10.5);
+    c.stroke();
+
+    // Panels.
+    c.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+    c.lineWidth = 1.2;
+    c.strokeRect(doorX + 5, doorY + 14, doorW - 10, doorH * 0.27);
+    c.strokeRect(doorX + 5, doorY + 17 + doorH * 0.27, doorW - 10, doorH * 0.37);
+
+    // Knob.
+    c.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    c.beginPath();
+    c.arc(doorX + doorW - 4.5, doorY + doorH * 0.56 + 1, 2.4, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#efc66a';
+    c.beginPath();
+    c.arc(doorX + doorW - 4.5, doorY + doorH * 0.56, 2.2, 0, Math.PI * 2);
+    c.fill();
+
+    // Threshold.
+    c.fillStyle = style.trimLight;
+    c.fillRect(doorX - 5, baseY - 8, doorW + 10, 3);
+    c.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    c.fillRect(doorX - 5, baseY - 5, doorW + 10, 1.5);
+
+    // ---- Attic window on gable roofs ----
+    if (style.roofKind !== 'hip') {
+      const r = Math.max(5, roofH * 0.15);
+      const ay = roofTop + roofH * 0.55;
+      c.fillStyle = style.trimLight;
+      c.beginPath();
+      c.arc(midX, ay, r + 2.4, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#ffd07a';
+      c.beginPath();
+      c.arc(midX, ay, r, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = style.trim;
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.moveTo(midX - r, ay);
+      c.lineTo(midX + r, ay);
+      c.moveTo(midX, ay - r);
+      c.lineTo(midX, ay + r);
+      c.stroke();
+      glowPoints.push({ x: midX, y: ay, w: r * 2, h: r * 2 });
+    }
+
+    // ---- Foundation ----
+    c.fillStyle = '#8b8176';
+    c.fillRect(x0 - 2, baseY - 5, width + 4, 7);
+    c.fillStyle = 'rgba(255, 255, 255, 0.17)';
+    c.fillRect(x0 - 2, baseY - 5, width + 4, 1.3);
+    c.fillStyle = 'rgba(30, 22, 16, 0.28)';
+    for (let fx = x0 + 12; fx < x1; fx += 18) c.fillRect(fx, baseY - 5, 1, 7);
+    c.fillRect(x0 - 2, baseY + 1.5, width + 4, 1.5);
+
+    // ---- Shatter pieces for the collapse animation ----
+    const pieceTop = chimney ? Math.min(roofTop, chimney.y - 4) : roofTop;
+    const roofPieceH = roofBase + 4 - pieceTop;
+    const pieces = [
+      { sx: roofX0, sy: pieceTop, sw: midX - roofX0, sh: roofPieceH },
+      { sx: midX, sy: pieceTop, sw: roofX1 - midX, sh: roofPieceH },
+    ];
+    const lowerTop = wallTop + floorH;
+    const lowerH = baseY + 3 - lowerTop;
+
+    if (floors === 2) {
+      pieces.push({ sx: x0, sy: wallTop, sw: width / 2, sh: floorH });
+      pieces.push({ sx: x0 + width / 2, sy: wallTop, sw: width / 2, sh: floorH });
+    }
+    pieces.push({ sx: x0, sy: lowerTop, sw: width * 0.34, sh: lowerH });
+    pieces.push({ sx: x0 + width * 0.34, sy: lowerTop, sw: width * 0.32, sh: lowerH });
+    pieces.push({ sx: x0 + width * 0.66, sy: lowerTop, sw: width * 0.34, sh: lowerH });
+
+    // Source rectangles are exact slices of the pre-rendered house layer.
+    return { layer, glowPoints, chimney, pieces, baseY, x0, x1, width, midX };
+  }
+
+  // -------------------------------------------------------------------------
+  // Terrain rendering (pre-rendered to an offscreen canvas whenever a tile is dug)
+  // -------------------------------------------------------------------------
+
+  function drawDirtTile(c, x, y, level) {
+    const px = x * TILE;
+    const py = y * TILE;
+    const h1 = hash2(x, y, level.seed);
+    const h2 = hash2(x, y, level.seed + 7);
+    const h3 = hash2(x, y, level.seed + 19);
+    const h4 = hash2(x, y, level.seed + 31);
+    const depth = (y - GROUND_ROW) / Math.max(1, ROWS - GROUND_ROW - 1);
+    const palette = ['#7a4b2c', '#714326', '#673c22', '#5c341e', '#50301c', '#462919'];
+    const ci = clamp(Math.floor(depth * (palette.length - 1) + (h1 - 0.5) * 1.4), 0, palette.length - 1);
+
+    c.fillStyle = palette[ci];
+    c.fillRect(px, py, TILE, TILE);
+    c.fillStyle = 'rgba(255, 206, 156, 0.05)';
+    c.fillRect(px, py, TILE, 10);
+    c.fillStyle = 'rgba(0, 0, 0, 0.12)';
+    c.fillRect(px, py + TILE - 11, TILE, 11);
+
+    // Grit and speckles.
+    for (let i = 0; i < 7; i++) {
+      const hx = hash2(x * 13 + i, y * 7 + i * 3, level.seed + 101 + i);
+      const hy = hash2(x * 5 + i * 2, y * 11 + i, level.seed + 207 + i);
+      const sx = px + 2 + hx * 36;
+      const sy = py + 3 + hy * 34;
+      const r = 1 + hash2(x + i, y - i, level.seed + 301) * 2.1;
+      c.fillStyle = i % 3 === 0 ? 'rgba(255, 205, 155, 0.12)' : 'rgba(24, 12, 6, 0.22)';
+      c.beginPath();
+      c.ellipse(sx, sy, r * 1.5, r, hx * 3, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // A buried pebble.
+    if (h2 > 0.55) {
+      const sx = px + 8 + h3 * 24;
+      const sy = py + 10 + h4 * 22;
+      const r = 2.5 + h2 * 2.4;
+      c.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      c.beginPath();
+      c.ellipse(sx + 1, sy + 2, r + 1, r * 0.7, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#9b8c7a';
+      c.beginPath();
+      c.ellipse(sx, sy, r, r * 0.7, h3 * 2, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = 'rgba(40, 25, 16, 0.55)';
+      c.lineWidth = 1;
+      c.stroke();
+      c.fillStyle = 'rgba(255, 255, 255, 0.17)';
+      c.beginPath();
+      c.ellipse(sx - r * 0.3, sy - r * 0.25, r * 0.35, r * 0.2, h3 * 2, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // A root poking in from an edge.
+    if (h4 > 0.72) {
+      c.save();
+      c.strokeStyle = 'rgba(48, 28, 16, 0.55)';
+      c.lineWidth = 1.5;
+      c.lineCap = 'round';
+      const rx = px + 5 + h3 * 28;
+      const ry = py + (h2 > 0.5 ? 0 : TILE);
+      const dirY = h2 > 0.5 ? 1 : -1;
+      c.beginPath();
+      c.moveTo(rx, ry);
+      c.quadraticCurveTo(rx + (h1 - 0.5) * 18, ry + dirY * 8, rx + (h3 - 0.5) * 22, ry + dirY * 16);
+      c.stroke();
+      if (h1 > 0.5) {
+        c.beginPath();
+        c.moveTo(rx + (h1 - 0.5) * 9, ry + dirY * 8);
+        c.quadraticCurveTo(rx + (h1 - 0.5) * 18, ry + dirY * 2, rx + 12, ry + dirY * 4);
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    // Packed-earth edges.
+    c.fillStyle = 'rgba(20, 10, 5, 0.16)';
+    c.fillRect(px, py + TILE - 2, TILE, 2);
+    c.fillRect(px + TILE - 2, py, 2, TILE);
+    c.fillStyle = 'rgba(255, 220, 180, 0.035)';
+    c.fillRect(px, py, TILE, 2);
+
+    // Grassy topsoil.
+    if (y === GROUND_ROW) {
+      c.fillStyle = '#3f663d';
+      c.fillRect(px, py, TILE, 8);
+      c.fillStyle = '#577f49';
+      c.fillRect(px, py, TILE, 5);
+      c.fillStyle = 'rgba(15, 30, 15, 0.25)';
+      c.fillRect(px, py + 8, TILE, 2);
+      for (let i = 0; i < 11; i++) {
+        const bx = px + 2 + i * 3.5 + hash2(x * 11 + i, y, level.seed + 90) * 2;
+        const bh = 3 + hash2(x * 3 + i, y * 5, level.seed + 77) * 5;
+        c.fillStyle = i % 2 ? '#648f4e' : '#497444';
+        c.beginPath();
+        c.moveTo(bx - 1.4, py + 2);
+        c.lineTo(bx + (hash2(i, x, level.seed) > 0.5 ? 1 : -1) * 1.6, py - bh);
+        c.lineTo(bx + 1.6, py + 2);
+        c.closePath();
+        c.fill();
+      }
+      if (h1 > 0.78) {
+        const fx = px + 10 + h2 * 20;
+        const fy = py - 2;
+        c.fillStyle = '#ffe08a';
+        c.beginPath();
+        c.arc(fx, fy, 2.2, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = '#e26a46';
+        c.beginPath();
+        c.arc(fx + 2.8, fy + 1, 1.6, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  }
+
+  function drawRockTile(c, x, y, level) {
+    const px = x * TILE;
+    const py = y * TILE;
+    const cx = px + TILE / 2;
+    const cy = py + TILE / 2;
+
+    // Bed of dark soil beneath the boulder.
+    c.fillStyle = '#3d291b';
+    c.fillRect(px, py, TILE, TILE);
+    for (let i = 0; i < 4; i++) {
+      c.fillStyle = i % 2 ? 'rgba(255, 205, 155, 0.05)' : 'rgba(0, 0, 0, 0.18)';
+      c.beginPath();
+      c.arc(px + 6 + hash2(x * 3 + i, y * 7, level.seed + 811) * 28, py + 6 + hash2(x + i, y * 5, level.seed + 921) * 28, 1.5, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    const pts = [];
+    const n = 9;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+      const rr = (i % 2 ? 14.5 : 17.5) + (hash2(x * 9 + i, y * 5, level.seed + 600) - 0.5) * 4;
+      pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+    }
+    const trace = () => {
+      c.beginPath();
+      c.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+      c.closePath();
+    };
+
+    c.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    c.beginPath();
+    c.ellipse(cx + 1.5, cy + 9, 18, 6, 0, 0, Math.PI * 2);
+    c.fill();
+
+    trace();
+    const grad = c.createLinearGradient(px, py, px + TILE, py + TILE);
+    grad.addColorStop(0, '#a7a095');
+    grad.addColorStop(0.55, '#77716a');
+    grad.addColorStop(1, '#4c4741');
+    c.fillStyle = grad;
+    c.fill();
+
+    c.save();
+    trace();
+    c.clip();
+    c.fillStyle = 'rgba(255, 255, 255, 0.15)';
+    c.beginPath();
+    c.moveTo(cx - 14, cy - 6);
+    c.lineTo(cx - 4, cy - 17);
+    c.lineTo(cx + 3, cy - 5);
+    c.lineTo(cx - 5, cy + 1);
+    c.closePath();
+    c.fill();
+    c.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    c.beginPath();
+    c.moveTo(cx + 3, cy - 5);
+    c.lineTo(cx + 15, cy - 3);
+    c.lineTo(cx + 12, cy + 10);
+    c.lineTo(cx - 2, cy + 8);
+    c.closePath();
+    c.fill();
+    c.strokeStyle = 'rgba(24, 20, 17, 0.4)';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    c.moveTo(cx - 10, cy + 3);
+    c.lineTo(cx - 2, cy + 6);
+    c.lineTo(cx + 2, cy + 12);
+    c.stroke();
+    c.restore();
+
+    trace();
+    c.strokeStyle = 'rgba(28, 24, 20, 0.82)';
+    c.lineWidth = 1.6;
+    c.stroke();
+
+    if (hash2(x, y, level.seed + 700) > 0.55) {
+      c.fillStyle = 'rgba(100, 135, 84, 0.5)';
+      c.beginPath();
+      c.ellipse(cx - 8, cy - 13, 8, 3.5, -0.3, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    c.beginPath();
+    c.arc(cx - 9, cy - 9, 1.6, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  function drawTunnelCell(c, x, y, level) {
+    const px = x * TILE;
+    const py = y * TILE;
+
+    c.fillStyle = '#1b120d';
+    c.fillRect(px, py, TILE, TILE);
+
+    // Faint floor grit so tunnels don't read as flat holes.
+    for (let i = 0; i < 4; i++) {
+      const sx = px + 6 + hash2(x * 7 + i, y, level.seed + 1100) * 28;
+      const sy = py + 6 + hash2(x, y * 5 + i, level.seed + 1200) * 28;
+      c.fillStyle = i % 2 ? 'rgba(255, 196, 140, 0.045)' : 'rgba(0, 0, 0, 0.2)';
+      c.beginPath();
+      c.arc(sx, sy, 1 + hash2(x + i, y - i, level.seed + 1300) * 1.3, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Soft inner shadow.
+    c.fillStyle = 'rgba(0, 0, 0, 0.15)';
+    c.fillRect(px, py, TILE, 4);
+    c.fillRect(px, py, 4, TILE);
+
+    const lip = (nx, ny) => {
+      if (!isUnderground(nx, ny)) return { light: 'rgba(255, 196, 140, 0.2)', dark: 'rgba(20, 11, 7, 0.55)' };
+      if (level.tiles[ny][nx] === 'rock') return { light: 'rgba(206, 200, 190, 0.3)', dark: 'rgba(18, 16, 14, 0.6)' };
+      return { light: 'rgba(255, 196, 140, 0.2)', dark: 'rgba(20, 11, 7, 0.55)' };
+    };
+
+    if (y > GROUND_ROW && !level.dug[y - 1][x]) {
+      const lp = lip(x, y - 1);
+      c.fillStyle = lp.light;
+      c.fillRect(px, py, TILE, 2);
+      c.fillStyle = lp.dark;
+      c.fillRect(px, py + 2, TILE, 2);
+    }
+    if (y < ROWS - 1 && !level.dug[y + 1][x]) {
+      const lp = lip(x, y + 1);
+      c.fillStyle = lp.light;
+      c.fillRect(px, py + TILE - 2, TILE, 2);
+      c.fillStyle = lp.dark;
+      c.fillRect(px, py + TILE - 4, TILE, 2);
+    }
+    if (x > 0 && !level.dug[y][x - 1]) {
+      const lp = lip(x - 1, y);
+      c.fillStyle = lp.light;
+      c.fillRect(px, py, 2, TILE);
+      c.fillStyle = lp.dark;
+      c.fillRect(px + 2, py, 2, TILE);
+    } else if (x === 0) {
+      const lp = lip(-1, y);
+      c.fillStyle = lp.light;
+      c.fillRect(px, py, 2, TILE);
+      c.fillStyle = lp.dark;
+      c.fillRect(px + 2, py, 2, TILE);
+    }
+    if (x < COLS - 1 && !level.dug[y][x + 1]) {
+      const lp = lip(x + 1, y);
+      c.fillStyle = lp.light;
+      c.fillRect(px + TILE - 2, py, 2, TILE);
+      c.fillStyle = lp.dark;
+      c.fillRect(px + TILE - 4, py, 2, TILE);
+    } else if (x === COLS - 1) {
+      const lp = lip(COLS, y);
+      c.fillStyle = lp.light;
+      c.fillRect(px + TILE - 2, py, 2, TILE);
+      c.fillStyle = lp.dark;
+      c.fillRect(px + TILE - 4, py, 2, TILE);
+    }
+
+    // A creaky wooden ladder at the entrance.
+    if (x === level.start.x && y === level.start.y) {
+      c.fillStyle = '#6e4528';
+      c.fillRect(px - 3, py - 4, TILE + 6, 5);
+      c.fillStyle = '#a37247';
+      c.fillRect(px - 3, py - 4, TILE + 6, 1.5);
+      c.fillRect(px + 3, py + 1, 4, TILE - 3);
+      c.fillRect(px + TILE - 7, py + 1, 4, TILE - 3);
+      c.fillStyle = '#9a6a3f';
+      for (let ry = py + 8; ry < py + TILE - 3; ry += 9) {
+        c.fillRect(px + 6, ry, TILE - 12, 2.6);
+        c.fillStyle = 'rgba(255, 225, 180, 0.18)';
+        c.fillRect(px + 6, ry, TILE - 12, 1);
+        c.fillStyle = '#9a6a3f';
+      }
+      c.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      c.fillRect(px, py - 1, 3, TILE);
+      c.fillRect(px + TILE - 3, py - 1, 3, TILE);
+    }
+  }
+
+  function renderTerrain() {
+    if (!terrainCtx || !currentLevel) return;
+    const c = terrainCtx;
+    c.clearRect(0, 0, W, H);
+    for (let y = GROUND_ROW; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        if (currentLevel.dug[y][x]) drawTunnelCell(c, x, y, currentLevel);
+        else if (currentLevel.tiles[y][x] === 'rock') drawRockTile(c, x, y, currentLevel);
+        else drawDirtTile(c, x, y, currentLevel);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Sky, landscape and house drawing
+  // -------------------------------------------------------------------------
+
+  const STARS = Array.from({ length: 34 }, (_, i) => ({
+    x: hash2(i, 11, 3) * W,
+    y: 4 + hash2(i, 23, 5) * 52,
+    size: 0.6 + hash2(i, 31, 7) * 1.4,
+    phase: hash2(i, 41, 9) * Math.PI * 2,
+    speed: 0.5 + hash2(i, 51, 11) * 1.7,
+    alpha: 0.2 + hash2(i, 61, 13) * 0.4,
+  }));
+
+  const CLOUDS = [
+    { x: 60, y: 25, w: 74, speed: 4.2, alpha: 0.15 },
+    { x: 420, y: 17, w: 98, speed: 3.0, alpha: 0.11 },
+    { x: 720, y: 40, w: 62, speed: 5.2, alpha: 0.13 },
+  ];
+
+  function drawCloud(x, y, w, alpha) {
+    ctx.save();
+    ctx.fillStyle = `rgba(222, 220, 232, ${alpha})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, w * 0.5, w * 0.17, 0, 0, Math.PI * 2);
+    ctx.ellipse(x - w * 0.22, y + 2, w * 0.3, w * 0.15, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + w * 0.22, y - 3, w * 0.28, w * 0.16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSky(t) {
+    const sky = ctx.createLinearGradient(0, 0, 0, SKY_H);
+    sky.addColorStop(0, '#101a2f');
+    sky.addColorStop(0.5, '#394665');
+    sky.addColorStop(0.82, '#a9655a');
+    sky.addColorStop(1, '#e79b5e');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, SKY_H + 1);
+
+    for (const star of STARS) {
+      const a = star.alpha * (0.55 + 0.45 * Math.sin(t * star.speed + star.phase));
+      ctx.fillStyle = `rgba(255, 242, 224, ${a})`;
+      ctx.beginPath();
+      ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const sunX = W * 0.2;
+    const sunY = 88;
+    const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 130);
+    glow.addColorStop(0, 'rgba(255, 205, 130, 0.3)');
+    glow.addColorStop(0.45, 'rgba(255, 175, 100, 0.1)');
+    glow.addColorStop(1, 'rgba(255, 170, 90, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, SKY_H);
+    ctx.fillStyle = '#ffd399';
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 23, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 239, 200, 0.55)';
+    ctx.beginPath();
+    ctx.arc(sunX - 6, sunY - 6, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const cloud of CLOUDS) {
+      const x = ((cloud.x + t * cloud.speed) % (W + cloud.w * 2)) - cloud.w;
+      drawCloud(x, cloud.y, cloud.w, cloud.alpha);
+    }
+
+    // Layered dusk hills.
+    ctx.fillStyle = '#2c384d';
+    ctx.beginPath();
+    ctx.moveTo(0, SKY_H);
+    ctx.lineTo(0, 112);
+    ctx.quadraticCurveTo(130, 72, 270, 100);
+    ctx.quadraticCurveTo(455, 132, 610, 96);
+    ctx.quadraticCurveTo(790, 58, 960, 98);
+    ctx.lineTo(W, SKY_H);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#1e2a3c';
+    ctx.beginPath();
+    ctx.moveTo(0, SKY_H);
+    ctx.lineTo(0, 116);
+    ctx.quadraticCurveTo(220, 92, 360, 110);
+    ctx.quadraticCurveTo(600, 128, 760, 108);
+    ctx.quadraticCurveTo(870, 96, 960, 112);
+    ctx.lineTo(W, SKY_H);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawTree(cx, groundY, scale, t, flip) {
+    ctx.save();
+    ctx.translate(cx, groundY);
+    ctx.scale(scale * (flip ? -1 : 1), scale);
+
+    ctx.fillStyle = 'rgba(8, 5, 3, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(4, -1, 22, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#3d2a1b';
+    ctx.beginPath();
+    ctx.moveTo(-5, 0);
+    ctx.lineTo(-3, -26);
+    ctx.lineTo(-7, -48);
+    ctx.lineTo(2, -48);
+    ctx.lineTo(4, -26);
+    ctx.lineTo(6, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#3d2a1b';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-2, -32);
+    ctx.quadraticCurveTo(-14, -42, -18, -52);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(2, -36);
+    ctx.quadraticCurveTo(14, -44, 16, -54);
+    ctx.stroke();
+
+    const sway = Math.sin(t * 0.8 + cx * 0.02) * 2;
+    ctx.save();
+    ctx.translate(sway, 0);
+    const dark = [[-17, -59, 16], [0, -66, 20], [18, -58, 15], [-3, -50, 16]];
+    const mid = [[-12, -63, 11], [4, -70, 13], [13, -60, 10], [0, -54, 10]];
+    const light = [[-15, -66, 5], [0, -73, 6], [10, -64, 5]];
+    for (const [x, y, r] of dark) {
+      ctx.fillStyle = '#23422e';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const [x, y, r] of mid) {
+      ctx.fillStyle = '#31583b';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const [x, y, r] of light) {
+      ctx.fillStyle = '#43704b';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawSiteSign(t) {
+    ctx.save();
+    ctx.translate(START_COL * TILE + TILE / 2, SKY_H + 2);
+
+    ctx.fillStyle = 'rgba(8, 5, 3, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(2, -1, 14, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#5a3b22';
+    ctx.fillRect(-2.5, -30, 5, 30);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.fillRect(-2.5, -30, 1.5, 30);
+
+    const bw = 40;
+    const bh = 19;
+    const by = -50;
+    fillRoundRect(ctx, -bw / 2 + 1, by + 2.5, bw, bh, 3, 'rgba(0, 0, 0, 0.28)');
+    fillRoundRect(ctx, -bw / 2, by, bw, bh, 3, '#e8d4ae');
+    ctx.strokeStyle = '#5a3b22';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, -bw / 2, by, bw, bh, 3);
+    ctx.stroke();
+
+    fillRoundRect(ctx, -bw / 2 + 3, by + 3, 11, 13, 2, '#ff6b35');
+    ctx.fillStyle = '#20110a';
+    ctx.beginPath();
+    ctx.arc(-bw / 2 + 8.5, by + 9.5, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#20110a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-bw / 2 + 10.5, by + 7);
+    ctx.lineTo(-bw / 2 + 13, by + 4.6);
+    ctx.stroke();
+    fillRoundRect(ctx, -bw / 2 + 18, by + 5, 17, 3, 1.5, '#4a3520');
+    fillRoundRect(ctx, -bw / 2 + 18, by + 11, 12, 3, 1.5, '#4a3520');
+    ctx.restore();
+  }
+
+  function drawBush(cx, baseY, scale, t) {
+    ctx.save();
+    ctx.translate(cx, baseY);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = 'rgba(8, 5, 3, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(2, -1, 18, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#274b32';
+    for (const [x, y, r] of [[-9, -8, 9], [2, -12, 11], [11, -8, 8], [0, -5, 10]]) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#396746';
+    for (const [x, y, r] of [[-7, -11, 5], [3, -15, 6], [9, -10, 4]]) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawSurfaceDecor(t) {
+    if (!currentLevel) return;
+    drawTree(156, SKY_H + 2, 1, t, false);
+    drawTree(W - 76, SKY_H + 2, 0.82, t, true);
+    drawSiteSign(t);
+    drawBush(currentLevel.houseX0 - 7, SKY_H, 0.9, t);
+    drawBush(currentLevel.houseX1 + 7, SKY_H, 0.9, t);
+  }
+
+  function drawWindowGlow(t, points, ox, oy) {
+    if (!points || !points.length) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      const pulse = 0.085 + 0.025 * Math.sin(t * 6.5 + i * 1.7);
+      const r = Math.max(p.w, p.h) * 1.75;
+      const g = ctx.createRadialGradient(p.x + ox, p.y + oy, 1, p.x + ox, p.y + oy, r);
+      g.addColorStop(0, `rgba(255, 196, 104, ${pulse + 0.16})`);
+      g.addColorStop(0.5, `rgba(255, 155, 64, ${pulse})`);
+      g.addColorStop(1, 'rgba(255, 140, 50, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(p.x + ox, p.y + oy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawChimneySmoke(t, chimney, ox, oy) {
+    if (!chimney) return;
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const age = (t * 0.24 + i * 0.25) % 1;
+      const x = chimney.x + ox + age * 34 + Math.sin(age * 5 + i * 1.3) * 5;
+      const y = chimney.y + oy - 4 - age * 42;
+      const r = 3 + age * 8;
+      const a = 0.24 * (1 - age);
+      ctx.fillStyle = `rgba(224, 214, 200, ${a})`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawHouse(t) {
+    if (!currentLevel) return;
+    const meta = currentLevel.meta;
+    if (!currentLevel.houseDestroyed) {
+      const shake = houseShake(t);
+      ctx.drawImage(meta.layer, shake.x, shake.y);
+      drawWindowGlow(t, meta.glowPoints, shake.x, shake.y);
+      drawChimneySmoke(t, meta.chimney, shake.x, shake.y);
+    } else {
+      const sorted = housePieces.slice().sort((a, b) => a.y - b.y);
+      for (const p of sorted) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.drawImage(meta.layer, p.sx, p.sy, p.sw, p.sh, -p.sw / 2, -p.sh / 2, p.sw, p.sh);
+        ctx.restore();
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Dynamic world details
+  // -------------------------------------------------------------------------
+
+  function isInDangerAt(px, py) {
+    if (!currentLevel) return false;
+    for (const t of currentLevel.targets) {
+      if (!t.planted) continue;
+      const dx = px - cellPX(t.x);
+      const dy = py - cellPX(t.y);
+      if (dx * dx + dy * dy <= BLAST_RADIUS_PX * BLAST_RADIUS_PX) return true;
+    }
+    return false;
+  }
+
+  function drawDangerZone(t) {
+    if (!currentLevel || currentLevel.houseDestroyed || plantedCount === 0) return;
+    const isFuse = state === 'fuse';
+    const pulse = 0.5 + 0.5 * Math.sin(t * (isFuse ? 7.5 : 2.2));
+    ctx.save();
+    for (let y = GROUND_ROW; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        if (currentLevel.tiles[y][x] === 'rock') continue;
+        const px = cellPX(x);
+        const py = cellPX(y);
+        if (!isInDangerAt(px, py)) continue;
+        const x0 = x * TILE;
+        const y0 = y * TILE;
+        ctx.fillStyle = isFuse
+          ? `rgba(255, 69, 54, ${0.1 + 0.08 * pulse})`
+          : 'rgba(255, 69, 54, 0.062)';
+        ctx.fillRect(x0 + 1, y0 + 1, TILE - 2, TILE - 2);
+        ctx.save();
+        ctx.globalAlpha = isFuse ? 0.5 + 0.2 * pulse : 0.19;
+        ctx.fillStyle = ctx.createPattern(dangerPattern, 'repeat');
+        ctx.fillRect(x0 + 1, y0 + 1, TILE - 2, TILE - 2);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawTargets(t) {
+    if (!currentLevel || currentLevel.houseDestroyed) return;
+    for (const target of currentLevel.targets) {
+      if (target.planted) continue;
+      const cx = cellPX(target.x);
+      const cy = cellPX(target.y);
+      const pulse = 0.5 + 0.5 * Math.sin(t * 3.3 + target.index * 1.2);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 34 + 4 * pulse);
+      glow.addColorStop(0, `rgba(255, 116, 60, ${0.3 + 0.14 * pulse})`);
+      glow.addColorStop(0.55, 'rgba(255, 90, 40, 0.1)');
+      glow.addColorStop(1, 'rgba(255, 90, 40, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      ctx.strokeStyle = 'rgba(28, 12, 7, 0.88)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffd27a';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.lineDashOffset = -t * 7 - target.index;
+      ctx.beginPath();
+      ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = '#ff8a4c';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        ctx.beginPath();
+        ctx.moveTo(dx * 16, dy * 16);
+        ctx.lineTo(dx * 20, dy * 20);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#ff6b35';
+      ctx.beginPath();
+      ctx.moveTo(0, -6.5);
+      ctx.lineTo(6.5, 0);
+      ctx.lineTo(0, 6.5);
+      ctx.lineTo(-6.5, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff1d4';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawItems(t) {
+    if (!currentLevel) return;
+    for (let y = GROUND_ROW; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const item = currentLevel.items[y][x];
+        if (!item || currentLevel.dug[y][x]) continue;
+        const cx = cellPX(x);
+        const cy = cellPX(y) + Math.sin(t * 2.3 + x * 0.7 + y * 0.9) * 1.7;
+        const isGem = item === 'gem';
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        const glow = ctx.createRadialGradient(0, 0, 1, 0, 0, 25);
+        glow.addColorStop(0, isGem ? 'rgba(110, 225, 255, 0.28)' : 'rgba(255, 205, 90, 0.3)');
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 25, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (isGem) {
+          const gemGrad = ctx.createLinearGradient(-9, -10, 9, 11);
+          gemGrad.addColorStop(0, '#d9fbff');
+          gemGrad.addColorStop(0.45, '#7be0ff');
+          gemGrad.addColorStop(1, '#2a91b5');
+          ctx.fillStyle = gemGrad;
+          ctx.strokeStyle = '#1a627b';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(0, -11);
+          ctx.lineTo(9, -2);
+          ctx.lineTo(0, 11);
+          ctx.lineTo(-9, -2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+          ctx.beginPath();
+          ctx.moveTo(0, -11);
+          ctx.lineTo(9, -2);
+          ctx.lineTo(0, -2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-9, -2);
+          ctx.lineTo(9, -2);
+          ctx.moveTo(0, -11);
+          ctx.lineTo(0, 11);
+          ctx.stroke();
+        } else {
+          const goldGrad = ctx.createLinearGradient(-9, -9, 8, 10);
+          goldGrad.addColorStop(0, '#fff0a8');
+          goldGrad.addColorStop(0.45, '#f3b63a');
+          goldGrad.addColorStop(1, '#b97714');
+          ctx.fillStyle = goldGrad;
+          ctx.strokeStyle = '#8f5a0e';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(-10, 1);
+          ctx.quadraticCurveTo(-9, -7, -2, -6);
+          ctx.quadraticCurveTo(3, -11, 8, -6);
+          ctx.quadraticCurveTo(13, -2, 10, 5);
+          ctx.quadraticCurveTo(6, 10, 1, 8);
+          ctx.quadraticCurveTo(-5, 11, -10, 1);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+          ctx.beginPath();
+          ctx.ellipse(-3.5, -3.5, 4, 2.2, -0.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(120, 72, 8, 0.3)';
+          ctx.beginPath();
+          ctx.ellipse(4.5, 4.5, 3, 1.7, 0.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Twinkle.
+        const tw = 0.5 + 0.5 * Math.sin(t * 3.4 + x * 1.3 + y * 0.6);
+        if (tw > 0.45) {
+          ctx.strokeStyle = `rgba(255, 255, 255, ${0.45 + tw * 0.4})`;
+          ctx.lineWidth = 1.2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(8, -12);
+          ctx.lineTo(8, -6);
+          ctx.moveTo(5, -9);
+          ctx.lineTo(11, -9);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  function drawBombs(t) {
+    if (!currentLevel || currentLevel.houseDestroyed) return;
+    for (const target of currentLevel.targets) {
+      if (!target.planted) continue;
+      const cx = cellPX(target.x);
+      const cy = cellPX(target.y) + 5;
+      const blink = 0.5 + 0.5 * Math.sin(t * (state === 'fuse' ? 20 : 6) + target.index * 1.7);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(0, 10, 13, 4.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const body = ctx.createRadialGradient(-4, -5, 2, 0, 0, 13);
+      body.addColorStop(0, '#514c47');
+      body.addColorStop(0.5, '#22201e');
+      body.addColorStop(1, '#0c0b0a');
+      ctx.fillStyle = body;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, 11.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.beginPath();
+      ctx.ellipse(-4.2, -5.2, 3.2, 2, -0.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cap.
+      ctx.fillStyle = '#b98f51';
+      ctx.strokeStyle = '#6b4c25';
+      ctx.lineWidth = 1;
+      fillRoundRect(ctx, -4.3, -15.5, 8.6, 5.2, 1.6, '#b98f51');
+      roundRectPath(ctx, -4.3, -15.5, 8.6, 5.2, 1.6);
+      ctx.stroke();
+
+      // Fuse.
+      ctx.strokeStyle = '#d8b376';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(2.5, -15);
+      ctx.quadraticCurveTo(8, -19, 8, -23);
+      ctx.stroke();
+
+      // Spark.
+      const flicker = 0.75 + 0.25 * Math.sin(t * 31 + target.index * 2.3);
+      ctx.fillStyle = `rgba(255, 144, 62, ${0.85 * flicker})`;
+      ctx.beginPath();
+      ctx.arc(8, -24, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff0b8';
+      ctx.beginPath();
+      ctx.arc(8, -24, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Blinking tell-tale light.
+      const lampGlow = ctx.createRadialGradient(8.5, -3.5, 0.5, 8.5, -3.5, 9);
+      lampGlow.addColorStop(0, `rgba(255, 78, 58, ${0.55 * blink})`);
+      lampGlow.addColorStop(1, 'rgba(255, 78, 58, 0)');
+      ctx.fillStyle = lampGlow;
+      ctx.beginPath();
+      ctx.arc(8.5, -3.5, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 92, 70, ${0.35 + 0.65 * blink})`;
+      ctx.beginPath();
+      ctx.arc(8.5, -3.5, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  function drawBubble(px, py, text, bg, fg, border) {
+    ctx.save();
+    ctx.font = `800 10px ${FONT_BODY}`;
+    const tw = ctx.measureText(text).width;
+    const w = Math.max(38, tw + 18);
+    const h = 20;
+    const x = px - w / 2;
+    const y = py - h - 6;
+
+    fillRoundRect(ctx, x + 1, y + 2.5, w, h, 8, 'rgba(0, 0, 0, 0.32)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.moveTo(px - 5, y + h - 1);
+    ctx.lineTo(px + 5, y + h - 1);
+    ctx.lineTo(px, y + h + 6);
+    ctx.closePath();
+    ctx.fill();
+    fillRoundRect(ctx, x, y, w, h, 8, bg);
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1.5;
+    roundRectPath(ctx, x, y, w, h, 8);
+    ctx.stroke();
+
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, px, y + h / 2 + 0.5);
+    ctx.restore();
+  }
+
+  function drawMole(t) {
+    if (!player) return;
+    const pp = playerPixel();
+    const facing = player.facing;
+    const dx = facing === 'left' ? -1 : facing === 'right' ? 1 : 0;
+    const dy = facing === 'up' ? -1 : facing === 'down' ? 1 : 0;
+    const moving = player.moving;
+    const digging = moving && player.digStep;
+    const bob = moving ? -Math.abs(Math.sin(t * 23)) * 1.5 : Math.sin(t * 2.6) * 0.7;
+    const jitter = state === 'fuse' && !fuseSafe ? Math.sin(t * 46) * 0.7 : 0;
+
+    ctx.save();
+    ctx.translate(pp.x + jitter, pp.y);
+
+    // Shadow.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(0, 14.5, 14, 4.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Feet.
+    const step = moving ? Math.sin(t * 26 + player.stepParity * 1.6) * 2.2 : 0;
+    ctx.fillStyle = '#4a2d1c';
+    ctx.strokeStyle = '#25160e';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(-5.5 - dx * 1, 12 + bob * 0.15 + step, 5.4, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(5.5 + dx * 1, 12 + bob * 0.15 - step, 5.4, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Body.
+    ctx.save();
+    ctx.translate(0, bob);
+    const bodyGrad = ctx.createLinearGradient(-9, -13, 9, 16);
+    bodyGrad.addColorStop(0, '#815536');
+    bodyGrad.addColorStop(0.55, '#6b442b');
+    bodyGrad.addColorStop(1, '#563520');
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#2b1a11';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 14, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Belly.
+    ctx.fillStyle = 'rgba(203, 151, 111, 0.9)';
+    ctx.beginPath();
+    ctx.ellipse(1.5, 6.4, 8.4, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Ears.
+    ctx.fillStyle = '#5d3a24';
+    ctx.strokeStyle = '#2b1a11';
+    ctx.lineWidth = 1.6;
+    for (const ex of [-12.4, 12.4]) {
+      ctx.beginPath();
+      ctx.arc(ex, -5.5, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#3d2416';
+      ctx.beginPath();
+      ctx.arc(ex, -5.5, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#5d3a24';
+    }
+
+    // Eyes.
+    const eyeLift = state === 'fuse' ? 0.5 : 0;
+    for (const ex of [-4.8, 4.8]) {
+      const cx = ex + dx * 1.7;
+      const cy = -3.6 + dy * 1.3;
+      ctx.fillStyle = '#fff7e8';
+      ctx.strokeStyle = '#2b1a11';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 3.1, 3.8 + eyeLift, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (state !== 'exploding' && state !== 'levelclear' && state !== 'gameover') {
+        ctx.fillStyle = '#20130d';
+        ctx.beginPath();
+        ctx.arc(cx + dx * 1.3, cy + dy * 1.6, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.arc(cx + dx * 1.3 - 0.5, cy + dy * 1.6 - 0.6, 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Dazed X eyes after the blast.
+        ctx.strokeStyle = '#20130d';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(cx - 2, cy - 2);
+        ctx.lineTo(cx + 2, cy + 2);
+        ctx.moveTo(cx + 2, cy - 2);
+        ctx.lineTo(cx - 2, cy + 2);
+        ctx.stroke();
+      }
+    }
+
+    // Muzzle and nose.
+    const snoutX = dx * 4.2;
+    const snoutY = 3.2 + dy * 1.5;
+    ctx.fillStyle = '#d9a67d';
+    ctx.beginPath();
+    ctx.ellipse(snoutX, snoutY, dx === 0 ? 7.2 : 8.2, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d87988';
+    ctx.strokeStyle = '#6b303c';
+    ctx.lineWidth = 1.2;
+    const noseX = dx === 0 ? 0 : dx * (dx > 0 ? 9.4 : 9.4);
+    const noseY = snoutY + (dy === 0 ? 0.4 : dy * 1.2);
+    ctx.beginPath();
+    ctx.ellipse(noseX, noseY, 2.9, 2.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+    ctx.beginPath();
+    ctx.arc(noseX - 0.8, noseY - 0.7, 0.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tiny smile.
+    if (dy >= 0) {
+      ctx.strokeStyle = 'rgba(80, 40, 24, 0.65)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(snoutX + dx * 2, snoutY + 2.4, 2.6, 0.15, Math.PI - 0.3);
+      ctx.stroke();
+    }
+
+    // Hard hat.
+    ctx.fillStyle = '#f4b33d';
+    ctx.strokeStyle = '#7a4c1d';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -8, 10, Math.PI, Math.PI * 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 236, 170, 0.75)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -17.5);
+    ctx.lineTo(0, -10.5);
+    ctx.stroke();
+    ctx.fillStyle = '#e4a12e';
+    ctx.strokeStyle = '#7a4c1d';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, -14, -9.4, 28, 4.8, 2.4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 235, 170, 0.55)';
+    ctx.beginPath();
+    ctx.ellipse(-4, -13.2, 3.3, 1.6, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Headlamp.
+    ctx.fillStyle = '#fff5d2';
+    ctx.strokeStyle = '#9a6a2a';
+    ctx.lineWidth = 1.2;
+    fillRoundRect(ctx, -3.2 + dx * 1.6, -15.6, 6.4, 4.2, 1.6, '#fff5d2');
+    roundRectPath(ctx, -3.2 + dx * 1.6, -15.6, 6.4, 4.2, 1.6);
+    ctx.stroke();
+
+    // Free arm.
+    ctx.fillStyle = '#70472c';
+    ctx.strokeStyle = '#2b1a11';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(-11.5, 5.5, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Shovel and the hand holding it.
+    let hx = 8;
+    let hy = 2;
+    let bx = 19;
+    let by = 6;
+    if (facing === 'left') {
+      hx = -8; hy = 2; bx = -19; by = 6;
+    } else if (facing === 'up') {
+      hx = 5; hy = -3; bx = 7; by = -18;
+    } else if (facing === 'down') {
+      hx = 5; hy = 3; bx = 8; by = 17;
+    }
+
+    const swing = digging
+      ? Math.sin(t * 34 + player.stepParity * 1.3) * 2.2
+      : moving ? Math.sin(t * 20) * 0.6 : 0;
+    if (dx !== 0) by += swing;
+    else bx += swing;
+
+    ctx.strokeStyle = '#a37143';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 225, 180, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(hx - 0.5, hy - 0.6);
+    ctx.lineTo(bx - 0.5, by - 0.6);
+    ctx.stroke();
+
+    const angle = Math.atan2(by - hy, bx - hx);
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(angle + Math.PI / 2);
+    ctx.fillStyle = '#c9cdd2';
+    ctx.strokeStyle = '#6f747b';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 2.6, 3.8, 5.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(-1, 1.2, 1.2, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = '#7a4d31';
+    ctx.strokeStyle = '#2b1a11';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(hx, hy, 3.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore(); // bob
+    ctx.restore(); // world position
+
+    // Prompt / warning bubble above the mole.
+    if (state === 'fuse') {
+      if (fuseSafe) {
+        drawBubble(pp.x, pp.y - 31, 'SAFE', '#1e7a49', '#f1fff4', '#9df0ae');
+      } else {
+        drawBubble(pp.x, pp.y - 31, 'RUN!', '#d92f25', '#fff5e8', '#ffb09d');
+      }
+    } else if (state === 'playing' && standingTarget >= 0) {
+      drawBubble(pp.x, pp.y - 31, 'PLANT', '#ffd36e', '#2a1608', '#fff1c7');
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Particles, floaters and flying house pieces
+  // -------------------------------------------------------------------------
+
+  function addFloater(text, x, y, color, size = 16, life = 1) {
+    if (!floaters) return;
+    floaters.push({ text, x, y, color, size, life, maxLife: life, vy: -28 });
+    if (floaters.length > 28) floaters.shift();
+  }
+
+  function dirtBurst(px, py, count = 6) {
+    const colors = ['#9a6a45', '#7b4d2d', '#c08658', '#5e3a22', '#a97b54'];
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        type: 'dirt',
+        x: px + (Math.random() - 0.5) * 24,
+        y: py + (Math.random() - 0.5) * 22,
+        vx: (Math.random() - 0.5) * 150,
+        vy: -35 - Math.random() * 120,
+        gravity: 560,
+        drag: 0.5,
+        life: 0.35 + Math.random() * 0.32,
+        maxLife: 0.67,
+        size: 2.2 + Math.random() * 3.2,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        rot: Math.random() * Math.PI * 2,
+        vr: (Math.random() - 0.5) * 11,
+      });
+    }
+    capParticles();
+  }
+
+  function lootBurst(px, py, item) {
+    const colors = item === 'gem'
+      ? ['#d8fbff', '#7be0ff', '#b18cff', '#ffffff']
+      : ['#fff3ba', '#ffd166', '#ffb347', '#ffffff'];
+    for (let i = 0; i < 14; i++) {
+      particles.push({
+        type: 'spark',
+        x: px + (Math.random() - 0.5) * 16,
+        y: py + (Math.random() - 0.5) * 12,
+        vx: (Math.random() - 0.5) * 210,
+        vy: -40 - Math.random() * 170,
+        gravity: 260,
+        drag: 0.85,
+        life: 0.4 + Math.random() * 0.45,
+        maxLife: 0.85,
+        size: 1.4 + Math.random() * 2.4,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        rot: 0,
+        vr: 0,
+      });
+    }
+    capParticles();
+  }
+
+  function sparkBurst(px, py, color = '#ffd166', count = 10) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const speed = 40 + Math.random() * 120;
+      particles.push({
+        type: 'spark',
+        x: px,
+        y: py,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed - 45,
+        gravity: 260,
+        drag: 1.3,
+        life: 0.28 + Math.random() * 0.28,
+        maxLife: 0.56,
+        size: 1.4 + Math.random() * 1.8,
+        color,
+        rot: 0,
+        vr: 0,
+      });
+    }
+    capParticles();
+  }
+
+  function bumpBurst(px, py) {
+    for (let i = 0; i < 5; i++) {
+      particles.push({
+        type: 'dirt',
+        x: px + (Math.random() - 0.5) * 16,
+        y: py + (Math.random() - 0.5) * 16,
+        vx: (Math.random() - 0.5) * 90,
+        vy: -25 - Math.random() * 80,
+        gravity: 480,
+        drag: 0.6,
+        life: 0.25 + Math.random() * 0.2,
+        maxLife: 0.45,
+        size: 1.6 + Math.random() * 2,
+        color: '#a39a90',
+        rot: Math.random() * 6,
+        vr: (Math.random() - 0.5) * 10,
+      });
+    }
+    capParticles();
+  }
+
+  function smokeBurst(px, py, count = 5, pale = false) {
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        type: 'smoke',
+        x: px + (Math.random() - 0.5) * 24,
+        y: py + (Math.random() - 0.5) * 12,
+        vx: (Math.random() - 0.5) * 90 + 18,
+        vy: -18 - Math.random() * 55,
+        gravity: -20,
+        drag: 1.8,
+        life: 0.55 + Math.random() * 0.5,
+        maxLife: 1.05,
+        size: 8 + Math.random() * 11,
+        rgb: pale ? '192, 174, 150' : '92, 76, 63',
+        rot: 0,
+        vr: 0,
+      });
+    }
+    capParticles();
+  }
+
+  function spawnExplosion(px, py, index = 0) {
+    // A hot pressure ring.
+    particles.push({
+      type: 'ring',
+      x: px,
+      y: py,
+      startR: 10,
+      r: 10,
+      maxR: 98 + Math.random() * 28,
+      life: 0.48,
+      maxLife: 0.48,
+      rot: 0,
+      vr: 0,
+      vx: 0,
+      vy: 0,
+      gravity: 0,
+    });
+
+    // A few overlapping fireballs give each blast a hot core.
+    for (let i = 0; i < 4; i++) {
+      const fireLife = 0.4 + Math.random() * 0.32;
+      particles.push({
+        type: 'fire',
+        x: px + (Math.random() - 0.5) * 18,
+        y: py + (Math.random() - 0.5) * 16,
+        vx: (Math.random() - 0.5) * 75,
+        vy: -15 - Math.random() * 75,
+        gravity: -20,
+        drag: 1.4,
+        life: fireLife,
+        maxLife: fireLife,
+        size: 24 + Math.random() * 24,
+        rot: 0,
+        vr: 0,
+      });
+    }
+
+    const sparkColors = ['#fff3b8', '#ffd166', '#ffa23f', '#ff6b35', '#fff7de'];
+    for (let i = 0; i < 30; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const speed = 70 + Math.random() * 360;
+      particles.push({
+        type: 'spark',
+        x: px + (Math.random() - 0.5) * 12,
+        y: py + (Math.random() - 0.5) * 12,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed - 80,
+        gravity: 400,
+        drag: 1.2,
+        life: 0.4 + Math.random() * 0.55,
+        maxLife: 0.95,
+        size: 1.6 + Math.random() * 2.9,
+        color: sparkColors[Math.floor(Math.random() * sparkColors.length)],
+        rot: 0,
+        vr: 0,
+      });
+    }
+    for (let i = 0; i < 11; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const speed = 60 + Math.random() * 220;
+      particles.push({
+        type: 'dirt',
+        x: px + (Math.random() - 0.5) * 20,
+        y: py + (Math.random() - 0.5) * 20,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed - 130,
+        gravity: 760,
+        drag: 0.25,
+        life: 0.75 + Math.random() * 0.55,
+        maxLife: 1.3,
+        size: 3 + Math.random() * 4.5,
+        color: ['#6d4428', '#54331f', '#8a5c39', '#3b2416'][Math.floor(Math.random() * 4)],
+        rot: Math.random() * Math.PI * 2,
+        vr: (Math.random() - 0.5) * 14,
+      });
+    }
+    for (let i = 0; i < 9; i++) {
+      particles.push({
+        type: 'smoke',
+        x: px + (Math.random() - 0.5) * 30,
+        y: py + (Math.random() - 0.5) * 24,
+        vx: (Math.random() - 0.5) * 110,
+        vy: -30 - Math.random() * 110,
+        gravity: -25,
+        drag: 1.5,
+        life: 0.9 + Math.random() * 0.7,
+        maxLife: 1.6,
+        size: 12 + Math.random() * 16,
+        rgb: i % 3 === 0 ? '156, 126, 100' : '80, 64, 54',
+        rot: 0,
+        vr: 0,
+      });
+    }
+    capParticles();
+  }
+
+  function capParticles() {
+    if (particles.length > 700) particles.splice(0, particles.length - 700);
+  }
+
+  function spawnHousePieces() {
+    if (!currentLevel) return;
+    const meta = currentLevel.meta;
+    housePieces = meta.pieces.map((r, i) => {
+      const cx = r.sx + r.sw / 2;
+      const cy = r.sy + r.sh / 2;
+      const dir = cx < meta.midX ? -1 : 1;
+      return {
+        sx: r.sx,
+        sy: r.sy,
+        sw: r.sw,
+        sh: r.sh,
+        x: cx,
+        y: cy,
+        vx: dir * (25 + Math.random() * 130) + (Math.random() - 0.5) * 70,
+        vy: -(90 + Math.random() * 190 + (i < 2 ? 70 : 0)),
+        rot: (Math.random() - 0.5) * 0.07,
+        vr: (Math.random() - 0.5) * 3.2,
+        bounces: 0,
+        settled: false,
+        restY: SKY_H + 6 + r.sh / 2 + Math.random() * 34,
+      };
+    });
+  }
+
+  function updateHousePieces(dt) {
+    if (!housePieces.length) return;
+    for (const p of housePieces) {
+      if (p.settled) continue;
+      p.vy += 1650 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vr * dt;
+
+      if (p.x < p.sw / 2) {
+        p.x = p.sw / 2;
+        p.vx = Math.abs(p.vx) * 0.35;
+        p.vr *= 0.6;
+      } else if (p.x > W - p.sw / 2) {
+        p.x = W - p.sw / 2;
+        p.vx = -Math.abs(p.vx) * 0.35;
+        p.vr *= 0.6;
+      }
+
+      if (p.y >= p.restY) {
+        p.y = p.restY;
+        if (Math.abs(p.vy) > 95 && p.bounces < 2) {
+          p.vy = -p.vy * 0.3;
+          p.vx *= 0.56;
+          p.vr *= 0.52;
+          p.bounces++;
+          smokeBurst(p.x, p.y + p.sh * 0.3, 3, true);
+          if (!reduceMotion) shake = Math.max(shake, 4);
+        } else {
+          p.y = p.restY;
+          p.vx = 0;
+          p.vy = 0;
+          p.vr = 0;
+          p.settled = true;
+        }
+      }
+    }
+  }
+
+  function updateParticles(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        particles.splice(i, 1);
+        continue;
+      }
+      if (p.type === 'ring') {
+        const k = 1 - p.life / p.maxLife;
+        p.r = p.startR + (p.maxR - p.startR) * (1 - Math.pow(1 - k, 3));
+      } else {
+        p.vy += p.gravity * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (p.drag) {
+          const d = Math.max(0, 1 - p.drag * dt);
+          p.vx *= d;
+          p.vy *= d;
+        }
+        if (p.vr) p.rot += p.vr * dt;
+      }
+    }
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      const a = clamp(p.life / p.maxLife, 0, 1);
+      if (p.type === 'fire') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const r = p.size * (1.18 - 0.36 * a);
+        const fire = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+        fire.addColorStop(0, `rgba(255, 247, 206, ${a * 0.8})`);
+        fire.addColorStop(0.35, `rgba(255, 186, 86, ${a * 0.52})`);
+        fire.addColorStop(0.75, `rgba(255, 104, 44, ${a * 0.2})`);
+        fire.addColorStop(1, 'rgba(255, 78, 30, 0)');
+        ctx.fillStyle = fire;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (p.type === 'ring') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(255, 194, 112, ${a * 0.85})`;
+        ctx.lineWidth = 3 + 6 * a;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 246, 220, ${a * 0.55})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(1, p.r * 0.72), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else if (p.type === 'spark') {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(1, a * 1.7);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (0.4 + 0.6 * a), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (p.type === 'smoke') {
+        ctx.save();
+        const r = p.size * (1 + (1 - a) * 1.35);
+        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+        g.addColorStop(0, `rgba(${p.rgb}, ${0.3 * a})`);
+        g.addColorStop(0.65, `rgba(${p.rgb}, ${0.18 * a})`);
+        g.addColorStop(1, `rgba(${p.rgb}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, a * 1.5);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.78);
+        ctx.restore();
+      }
+    }
+  }
+
+  function updateFloaters(dt) {
+    for (let i = floaters.length - 1; i >= 0; i--) {
+      const f = floaters[i];
+      f.life -= dt;
+      if (f.life <= 0) {
+        floaters.splice(i, 1);
+        continue;
+      }
+      f.y += f.vy * dt;
+      f.vy *= Math.max(0, 1 - 2.4 * dt);
+    }
+  }
+
+  function drawFloaters() {
+    for (const f of floaters) {
+      const a = clamp((f.life / f.maxLife) * 1.6, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.font = `900 ${f.size}px ${FONT_BODY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(14, 9, 6, 0.82)';
+      ctx.lineWidth = 4;
+      ctx.strokeText(f.text, f.x, f.y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+      ctx.restore();
+    }
+  }
+
+  function updateEffects(dt) {
+    shake = Math.max(0, shake - dt * 42);
+    flash = Math.max(0, flash - dt * 2.9);
+    updateParticles(dt);
+    updateFloaters(dt);
+    updateHousePieces(dt);
+  }
+
+  // -------------------------------------------------------------------------
+  // Main draw
+  // -------------------------------------------------------------------------
+
+  function draw(t) {
+    if (!ctx || !currentLevel) return;
+    const shakeAmount = reduceMotion ? 0 : shake;
+    const shakeX = shakeAmount > 0.1 ? Math.sin(t * 71) * shakeAmount : 0;
+    const shakeY = shakeAmount > 0.1 ? Math.cos(t * 83) * shakeAmount * 0.75 : 0;
+
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+    ctx.translate(shakeX, shakeY);
+
+    drawSky(t);
+    ctx.drawImage(terrainCanvas, 0, 0);
+    drawSurfaceDecor(t);
+    drawHouse(t);
+    drawTargets(t);
+    drawDangerZone(t);
+    drawItems(t);
+    drawMole(t);
+    drawBombs(t);
+    drawParticles();
+    drawFloaters();
+
+    ctx.restore();
+
+    // Explosion flash.
+    if (flash > 0.005) {
+      ctx.save();
+      ctx.globalAlpha = clamp(flash, 0, 1) * 0.85;
+      ctx.fillStyle = '#fff3d6';
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
+
+    // Soft vignette to frame the scene.
+    const vignette = ctx.createRadialGradient(W / 2, H * 0.48, H * 0.3, W / 2, H * 0.5, H * 0.82);
+    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vignette.addColorStop(1, 'rgba(0, 0, 0, 0.3)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // -------------------------------------------------------------------------
+  // Runtime state
+  // -------------------------------------------------------------------------
+
+  const dom = {};
+  let ctx = null;
+  let terrainCanvas = null;
+  let terrainCtx = null;
+  let dangerPattern = null;
+
+  let state = 'menu';
+  let currentLevel = null;
+  let player = null;
+  let score = 0;
+  let best = 0;
+  let housesDemolished = 0;
+  let hearts = MAX_HEARTS;
+  let levelStartScore = 0;
+  let plantedCount = 0;
+  let timeLeft = 0;
+  let fuseTimer = 0;
+  let fuseSafe = false;
+  let fuseBeepTimer = 0;
+  let explosionTimer = 0;
+  let pendingSafe = true;
+  let itemsCollected = 0;
+  let dugCount = 0;
+  let standingTarget = -1;
+  let shownHints = new Set();
+  let particles = [];
+  let floaters = [];
+  let housePieces = [];
+  let inputs = [];
+  let shake = 0;
+  let flash = 0;
+  let bumpCooldown = 0;
+  let pausedFrom = null;
+  let soundEnabled = true;
+  let visualTime = 0;
+  let toastTimer = null;
+  let lastFrame = 0;
+  let debugApi = null;
+
+  function cacheDom() {
+    const ids = [
+      'game', 'gameFrame', 'overlay', 'overlayCard', 'toast', 'soundBtn', 'soundLabel',
+      'pauseBtn', 'pauseLabel', 'hudLevel', 'hudHearts', 'hudTimeCell', 'hudTimeLabel', 'hudTime',
+      'hudCharges', 'hudPips', 'hudScore', 'hudBest', 'fuseBanner', 'fuseBannerText',
+      'touchBomb', 'orderNo', 'houseName', 'houseDesc', 'targetProgressText', 'targetPips',
+      'targetHelp', 'sideTime', 'sideLoot', 'sideLevel', 'tipText',
+    ];
+    for (const id of ids) dom[id] = byId(id);
+    dom.padButtons = Array.from(document.querySelectorAll('.pad-btn'));
+  }
+
+  function makeDangerPattern() {
+    const patternCanvas = document.createElement('canvas');
+    patternCanvas.width = 16;
+    patternCanvas.height = 16;
+    const c = patternCanvas.getContext('2d');
+    c.strokeStyle = 'rgba(255, 164, 144, 0.46)';
+    c.lineWidth = 2.4;
+    c.beginPath();
+    c.moveTo(-4, 20);
+    c.lineTo(20, -4);
+    c.moveTo(4, 20);
+    c.lineTo(20, 4);
+    c.stroke();
+    return patternCanvas;
+  }
+
+  function playerPixel() {
+    if (!player) return { x: 0, y: 0, gx: 0, gy: 0 };
+    if (!player.moving) {
+      return { x: cellPX(player.cx), y: cellPX(player.cy), gx: player.cx, gy: player.cy };
+    }
+    const k = clamp(player.t / player.duration, 0, 1);
+    const gx = lerp(player.from.x, player.to.x, k);
+    const gy = lerp(player.from.y, player.to.y, k);
+    return { x: cellPX(gx), y: cellPX(gy), gx, gy };
+  }
+
+  function houseShake(t) {
+    if (state !== 'fuse') return { x: 0, y: 0 };
+    const k = 1 - fuseTimer / FUSE_TIME;
+    return {
+      x: Math.sin(t * 54) * (1.0 + k * 2.0),
+      y: Math.cos(t * 47) * (0.4 + k * 0.9),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // HUD, briefing, sound and toast sync
+  // -------------------------------------------------------------------------
+
+  function heartsMarkup() {
+    return Array.from({ length: MAX_HEARTS }, (_, i) =>
+      `<span class="heart${i < hearts ? '' : ' is-empty'}" aria-hidden="true">${i < hearts ? '♥' : '♡'}</span>`
+    ).join('');
+  }
+
+  function updateTimeHud() {
+    if (!currentLevel) return;
+    const isFuse = state === 'fuse';
+    setText(dom.hudTimeLabel, isFuse ? 'Fuse' : 'Time');
+    setText(dom.hudTime, isFuse ? `${fuseTimer.toFixed(1)}s` : formatTime(timeLeft));
+    dom.hudTimeCell.classList.toggle('is-fuse', isFuse);
+    dom.hudTimeCell.classList.toggle('is-urgent', isFuse || (state === 'playing' && timeLeft <= 10));
+  }
+
+  function syncTopbar() {
+    const active = state === 'playing' || state === 'fuse';
+    const paused = state === 'paused';
+    dom.pauseBtn.disabled = !(active || paused);
+    setText(dom.pauseLabel, paused ? 'Resume' : 'Pause');
+    dom.pauseBtn.setAttribute('aria-label', paused ? 'Resume game' : 'Pause game');
+    dom.pauseBtn.title = paused ? 'Resume game' : 'Pause game';
+  }
+
+  function syncTouchControls() {
+    const active = state === 'playing' || state === 'fuse';
+    for (const btn of dom.padButtons) {
+      if (btn.disabled !== !active) btn.disabled = !active;
+    }
+    const canPlant = state === 'playing' && !!player && !player.moving;
+    if (dom.touchBomb.disabled !== !canPlant) dom.touchBomb.disabled = !canPlant;
+    dom.touchBomb.classList.toggle('is-ready', standingTarget >= 0);
+  }
+
+  function updateHUD() {
+    if (!currentLevel) return;
+
+    setText(dom.hudLevel, pad2(currentLevel.number));
+
+    const heartHtml = heartsMarkup();
+    if (dom.hudHearts.dataset.sig !== heartHtml) {
+      dom.hudHearts.innerHTML = heartHtml;
+      dom.hudHearts.dataset.sig = heartHtml;
+    }
+    dom.hudHearts.setAttribute('aria-label', `${hearts} of ${MAX_HEARTS} nerves left`);
+
+    setText(dom.hudCharges, `${plantedCount}/${currentLevel.targets.length}`);
+    const pipHtml = currentLevel.targets.map((t) => `<span class="pip${t.planted ? ' is-on' : ''}"></span>`).join('');
+    if (dom.hudPips.dataset.sig !== pipHtml) {
+      dom.hudPips.innerHTML = pipHtml;
+      dom.hudPips.dataset.sig = pipHtml;
+    }
+
+    setText(dom.hudScore, fmt(score));
+    setText(dom.hudBest, fmt(best));
+    updateTimeHud();
+    syncTopbar();
+    syncTouchControls();
+  }
+
+  function updateSidePanel() {
+    if (!currentLevel) return;
+    setText(dom.orderNo, `No. ${pad3(currentLevel.number)}`);
+    setText(dom.houseName, currentLevel.name);
+    setText(dom.houseDesc, currentLevel.description);
+    setText(dom.targetProgressText, `${plantedCount} / ${currentLevel.targets.length} charged`);
+
+    const pipsHtml = currentLevel.targets.map((t, i) =>
+      `<span class="t-pip${t.planted ? ' is-done' : ''}" title="${t.planted ? 'Charge planted' : 'Waiting for a charge'}"><span class="t-pip-dot"></span>${i + 1}</span>`
+    ).join('');
+    if (dom.targetPips.dataset.sig !== pipsHtml) {
+      dom.targetPips.innerHTML = pipsHtml;
+      dom.targetPips.dataset.sig = pipsHtml;
+    }
+
+    let help;
+    if (state === 'fuse') {
+      help = 'Fuse lit! Get out of the red blast zone before it hits zero.';
+    } else if (currentLevel.houseDestroyed) {
+      help = 'House demolished. Nothing left to charge.';
+    } else if (plantedCount === 0) {
+      help = prefersTouchUi()
+        ? 'Stand on a glowing weak spot and tap Plant charge.'
+        : 'Stand on a glowing weak spot and press Space to plant a charge.';
+    } else if (plantedCount < currentLevel.targets.length) {
+      help = `${plantedCount} of ${currentLevel.targets.length} charges planted. Keep digging.`;
+    } else {
+      help = 'All charges planted.';
+    }
+    setText(dom.targetHelp, help);
+
+    setText(dom.sideTime, formatTime(currentLevel.timeLimit));
+    setText(dom.sideLoot, `${itemsCollected} / ${currentLevel.totalItems}`);
+    setText(dom.sideLevel, String(currentLevel.number));
+    setText(dom.tipText, TIPS[(currentLevel.number - 1) % TIPS.length]);
+  }
+
+  function syncSoundUi() {
+    dom.soundBtn.setAttribute('aria-pressed', String(soundEnabled));
+    dom.soundBtn.setAttribute('aria-label', soundEnabled ? 'Mute sound' : 'Unmute sound');
+    dom.soundBtn.title = soundEnabled ? 'Mute sound' : 'Unmute sound';
+    setText(dom.soundLabel, soundEnabled ? 'Sound on' : 'Sound off');
+  }
+
+  function setSound(enabled, persist = true) {
+    soundEnabled = !!enabled;
+    sfx.setEnabled(soundEnabled);
+    syncSoundUi();
+    if (persist) saveValue(SAVE_SOUND, soundEnabled ? '1' : '0');
+  }
+
+  function toggleSound() {
+    setSound(!soundEnabled);
+    if (soundEnabled) {
+      sfx.init();
+      sfx.click();
+    }
+  }
+
+  function showToast(message, ms = 2000) {
+    if (!dom.toast) return;
+    dom.toast.textContent = message;
+    dom.toast.classList.add('is-visible');
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => dom.toast.classList.remove('is-visible'), ms);
+  }
+
+  function hideToast() {
+    if (!dom.toast) return;
+    dom.toast.classList.remove('is-visible');
+    window.clearTimeout(toastTimer);
+  }
+
+  function commitBest() {
+    if (score > best) {
+      best = Math.floor(score);
+      saveValue(SAVE_BEST, best);
+      setText(dom.hudBest, fmt(best));
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Level lifecycle
+  // -------------------------------------------------------------------------
+
+  function makePlayer() {
+    return {
+      cx: START_COL,
+      cy: START_ROW,
+      from: { x: START_COL, y: START_ROW },
+      to: { x: START_COL, y: START_ROW },
+      moving: false,
+      t: 0,
+      duration: 0,
+      facing: 'right',
+      stepParity: 0,
+      digStep: false,
+    };
+  }
+
+  function hideOverlay() {
+    dom.overlay.hidden = true;
+    delete dom.overlay.dataset.kind;
+    dom.overlayCard.innerHTML = '';
+    focusFrame();
+  }
+
+  function focusFrame() {
+    if (!dom.gameFrame) return;
+    try {
+      dom.gameFrame.focus({ preventScroll: true });
+    } catch (err) {
+      try { dom.gameFrame.focus(); } catch (err2) { /* ignore */ }
+    }
+  }
+
+  function loadLevelData(number, keepHearts) {
+    currentLevel = buildLevel(number);
+    if (!keepHearts) hearts = MAX_HEARTS;
+    levelStartScore = score;
+    plantedCount = 0;
+    timeLeft = currentLevel.timeLimit;
+    fuseTimer = 0;
+    fuseSafe = false;
+    fuseBeepTimer = 0;
+    explosionTimer = 0;
+    pendingSafe = true;
+    itemsCollected = 0;
+    dugCount = 1;
+    player = makePlayer();
+    shownHints = new Set();
+    standingTarget = -1;
+    inputs = [];
+    bumpCooldown = 0;
+    particles = [];
+    floaters = [];
+    housePieces = [];
+    shake = 0;
+    flash = 0;
+    dom.fuseBanner.hidden = true;
+    dom.fuseBanner.classList.remove('is-safe');
+    dom.toast.classList.remove('is-visible');
+    window.clearTimeout(toastTimer);
+    renderTerrain();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+  }
+
+  function clearInputs() {
+    inputs = [];
+    if (dom.padButtons) {
+      for (const btn of dom.padButtons) btn.classList.remove('is-pressed');
+    }
+  }
+
+  function addInput(id, dir) {
+    if (inputs.some((item) => item.id === id)) return;
+    inputs.push({ id, dir });
+    if (inputs.length > 6) inputs.shift();
+  }
+
+  function removeInput(id) {
+    inputs = inputs.filter((item) => item.id !== id);
+  }
+
+  function openMenuOverlay() {
+    mountOverlay(menuHTML(), 'menu');
+  }
+
+  function startNewRun() {
+    sfx.init();
+    score = 0;
+    housesDemolished = 0;
+    loadLevelData(1, false);
+    state = 'playing';
+    hideOverlay();
+    clearInputs();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    focusFrame();
+    showToast('House 01 — find the glowing weak spots and dig in.', 2500);
+  }
+
+  function advanceLevel() {
+    if (state !== 'levelclear') return;
+    sfx.init();
+    const nextNumber = currentLevel.number + 1;
+    loadLevelData(nextNumber, false);
+    state = 'playing';
+    hideOverlay();
+    clearInputs();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    focusFrame();
+    showToast(`House ${pad2(nextNumber)} — ${currentLevel.name}`, 2600);
+  }
+
+  function retryLevel() {
+    if (state !== 'failed') return;
+    sfx.init();
+    score = levelStartScore;
+    loadLevelData(currentLevel.number, true);
+    state = 'playing';
+    hideOverlay();
+    clearInputs();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    focusFrame();
+    showToast('Same house, fresh tunnel. Make it count.', 2100);
+  }
+
+  // -------------------------------------------------------------------------
+  // Overlays
+  // -------------------------------------------------------------------------
+
+  function mountOverlay(html, kind) {
+    hideToast();
+    dom.overlayCard.innerHTML = html;
+    dom.overlay.dataset.kind = kind;
+    dom.overlay.hidden = false;
+    const focusPrimary = () => {
+      if (dom.overlay.hidden) return;
+      const primary = dom.overlay.querySelector('[data-primary]');
+      if (primary) {
+        try { primary.focus({ preventScroll: true }); } catch (err) { /* ignore */ }
+      }
+    };
+    focusPrimary();
+    window.requestAnimationFrame(focusPrimary);
+  }
+
+  function menuHTML() {
+    const no = currentLevel ? pad3(currentLevel.number) : '001';
+    return `
+      <p class="overlay-kicker">Demolition order no. ${no}</p>
+      <h2 class="overlay-title" id="overlayTitle"><span class="title-accent">Bomb</span><span class="title-line">the House</span></h2>
+      <p class="overlay-lead">Dig beneath the house, plant a charge on every weak spot, and get clear before the fuse burns down.</p>
+      <div class="overlay-actions">
+        <button class="btn btn-primary" type="button" data-action="start" data-primary>Start digging <span class="btn-arrow" aria-hidden="true">→</span></button>
+      </div>
+      <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause</p>
+    `;
+  }
+
+  function pauseOverlayHTML() {
+    return `
+      <p class="overlay-kicker">Taking five</p>
+      <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Paused.</h2>
+      <p class="overlay-lead">Nothing is ticking. Your tunnel will wait.</p>
+      <div class="overlay-actions">
+        <button class="btn btn-primary" type="button" data-action="resume" data-primary>Resume digging</button>
+        <button class="btn btn-ghost" type="button" data-action="restart">Restart house <span class="btn-note">−1 nerve</span></button>
+      </div>
+    `;
+  }
+
+  function openPauseOverlay() {
+    mountOverlay(pauseOverlayHTML(), 'paused');
+  }
+
+  function openFailOverlay(reason) {
+    const timeout = reason === 'timeout';
+    const html = `
+      <p class="overlay-kicker overlay-kicker--danger">${timeout ? "Time's up" : 'Bad break'}</p>
+      <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Busted.</h2>
+      <p class="overlay-lead">${timeout ? 'The owner called the cops before the last charge was planted. You lost a nerve and this attempt’s score. The house is still standing.' : 'You lost a nerve getting out of there. The house is still standing.'}</p>
+      <div class="overlay-actions">
+        <button class="btn btn-primary" type="button" data-action="retry" data-primary>Try this house again <span class="btn-arrow" aria-hidden="true">→</span></button>
+      </div>
+    `;
+    mountOverlay(html, 'failed');
+  }
+
+  function openLevelClearOverlay(safe, bonus) {
+    const nextNumber = currentLevel.number + 1;
+    const html = `
+      <p class="overlay-kicker ${safe ? 'overlay-kicker--success' : 'overlay-kicker--danger'}">${safe ? 'House demolished' : 'Demolished — with a singe'}</p>
+      <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Boom!<span class="title-line">${safe ? 'One house down.' : 'Ouch. It still counts.'}</span></h2>
+      <p class="overlay-lead">${safe ? 'Timber, bricks, and one very surprised chimney. The next house is already nervous.' : 'You were still in the blast zone when the house went up. It is rubble, you lost a nerve, and the clean-getaway bonus is gone.'}</p>
+      <div class="result-grid">
+        <div><span>Loot found</span><b>${itemsCollected} / ${currentLevel.totalItems}</b></div>
+        <div><span>Clear bonus</span><b>${bonus > 0 ? '+' + fmt(bonus) : '—'}</b></div>
+        <div><span>Nerves left</span><b>${hearts} / ${MAX_HEARTS}</b></div>
+        <div class="result-total"><span>Score</span><b>${fmt(score)}</b></div>
+      </div>
+      <div class="overlay-actions">
+        <button class="btn btn-primary" type="button" data-action="next" data-primary>Dig house ${pad2(nextNumber)} <span class="btn-arrow" aria-hidden="true">→</span></button>
+      </div>
+    `;
+    mountOverlay(html, 'levelclear');
+  }
+
+  function openGameOverOverlay(reason) {
+    const blast = reason === 'blast';
+    const lead = blast
+      ? 'The house came down, but you were still in the blast zone with no nerves left. The neighborhood is quieter. Your crew is not.'
+      : reason === 'restart'
+        ? 'You spent your last nerve restarting the dig. The crew is packing up.'
+        : 'Three busts and the crew is packing up. The houses live to see another day.';
+    const titleHtml = blast ? 'Boom.<span class="title-line">Game over.</span>' : 'Game over.';
+    const html = `
+      <p class="overlay-kicker overlay-kicker--danger">Out of nerves</p>
+      <h2 class="overlay-title overlay-title--sm" id="overlayTitle">${titleHtml}</h2>
+      <p class="overlay-lead">${lead}</p>
+      <div class="result-grid">
+        <div><span>Houses down</span><b>${housesDemolished}</b></div>
+        <div><span>Final score</span><b>${fmt(score)}</b></div>
+        <div><span>Best score</span><b>${fmt(best)}</b></div>
+      </div>
+      <div class="overlay-actions">
+        <button class="btn btn-primary" type="button" data-action="newrun" data-primary>Start a fresh run <span class="btn-arrow" aria-hidden="true">→</span></button>
+      </div>
+    `;
+    mountOverlay(html, 'gameover');
+  }
+
+  function onOverlayClick(event) {
+    const button = event.target && event.target.closest ? event.target.closest('[data-action]') : null;
+    if (!button || !dom.overlay.contains(button)) return;
+    sfx.init();
+    sfx.click();
+    const action = button.dataset.action;
+    if (action === 'start' && state === 'menu') {
+      startNewRun();
+    } else if (action === 'next' && state === 'levelclear') {
+      advanceLevel();
+    } else if (action === 'retry' && state === 'failed') {
+      retryLevel();
+    } else if (action === 'resume' && state === 'paused') {
+      resumeGame();
+    } else if (action === 'restart' && state === 'paused') {
+      restartHouseFromPause();
+    } else if (action === 'newrun' && state === 'gameover') {
+      startNewRun();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Movement and digging
+  // -------------------------------------------------------------------------
+
+  function refreshStanding() {
+    if (!player || !currentLevel) return;
+    let idx = -1;
+    if (state === 'playing' && !player.moving) {
+      const found = currentLevel.targetLookup.get(cellKey(player.cx, player.cy));
+      if (found !== undefined && !currentLevel.targets[found].planted) idx = found;
+    }
+    if (idx !== standingTarget) {
+      standingTarget = idx;
+      dom.touchBomb.classList.toggle('is-ready', idx >= 0);
+    }
+    if (idx >= 0 && !shownHints.has(idx) && inputs.length === 0) {
+      shownHints.add(idx);
+      showToast(prefersTouchUi() ? 'Weak spot reached — tap Plant charge!' : 'Weak spot reached — press Space to plant!', 1900);
+    }
+  }
+
+  function collectItem(x, y, item) {
+    currentLevel.items[y][x] = null;
+    itemsCollected++;
+    const px = cellPX(x);
+    const py = cellPX(y);
+    const isGem = item === 'gem';
+    const points = isGem ? 150 : 50;
+    const timeBonus = isGem ? 4 : 2;
+
+    score += points;
+    const before = timeLeft;
+    timeLeft = Math.min(currentLevel.timeLimit, timeLeft + timeBonus);
+    const gained = timeLeft - before;
+    const gainText = gained >= 0.05 ? `  +${Math.round(gained * 10) / 10}s` : '';
+
+    lootBurst(px, py, item);
+    addFloater(`+${points}${gainText}`, px, py - 16, isGem ? '#9aedff' : '#ffe08a', 16, 1.15);
+    sfx.loot(item);
+    updateHUD();
+    updateSidePanel();
+  }
+
+  function digCell(x, y) {
+    if (!currentLevel || currentLevel.dug[y][x]) return;
+    currentLevel.dug[y][x] = true;
+    dugCount++;
+    const px = cellPX(x);
+    const py = cellPX(y);
+    dirtBurst(px, py, 6);
+    if (!reduceMotion) shake = Math.max(shake, 1.1);
+    sfx.dig();
+    score += 1;
+
+    const item = currentLevel.items[y][x];
+    if (item) collectItem(x, y, item);
+
+    renderTerrain();
+    updateHUD();
+  }
+
+  function startStep(dirName) {
+    if (!player || !currentLevel) return false;
+    const dir = DIRS[dirName];
+    if (!dir) return false;
+    const nx = player.cx + dir.x;
+    const ny = player.cy + dir.y;
+    if (!isUnderground(nx, ny)) return false;
+    if (currentLevel.tiles[ny][nx] === 'rock') return false;
+
+    const wasDug = currentLevel.dug[ny][nx];
+    const from = { x: player.cx, y: player.cy };
+    if (!wasDug) digCell(nx, ny);
+
+    player.from = from;
+    player.to = { x: nx, y: ny };
+    player.cx = nx;
+    player.cy = ny;
+    player.moving = true;
+    player.t = 0;
+    player.duration = wasDug ? WALK_TIME : DIG_TIME;
+    player.facing = dirName;
+    player.digStep = !wasDug;
+    player.stepParity ^= 1;
+    if (wasDug) sfx.step();
+
+    bumpCooldown = 0;
+    standingTarget = -1;
+    dom.touchBomb.classList.remove('is-ready');
+    return true;
+  }
+
+  function bumpInto(dirName) {
+    const dir = DIRS[dirName];
+    if (!dir || !player) return;
+    player.facing = dirName;
+    if (bumpCooldown > 0) return;
+    bumpCooldown = 0.24;
+    sfx.bump();
+    if (!reduceMotion) shake = Math.max(shake, 1.8);
+    const nx = player.cx + dir.x;
+    const ny = player.cy + dir.y;
+    if (isUnderground(nx, ny)) bumpBurst(cellPX(nx), cellPX(ny));
+  }
+
+  function updateMovement(dt) {
+    const speed = state === 'fuse' ? 1.1 : 1;
+    if (player.moving) {
+      player.t += dt * speed;
+      if (player.t >= player.duration) {
+        player.t = player.duration;
+        player.moving = false;
+        player.digStep = false;
+      }
+    }
+
+    if (bumpCooldown > 0) bumpCooldown -= dt;
+
+    if (!player.moving && inputs.length) {
+      let started = false;
+      for (let i = inputs.length - 1; i >= 0; i--) {
+        if (startStep(inputs[i].dir)) {
+          started = true;
+          break;
+        }
+      }
+      if (!started) bumpInto(inputs[inputs.length - 1].dir);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Charges, fuse and detonation
+  // -------------------------------------------------------------------------
+
+  function tryPlant() {
+    if (state === 'fuse') {
+      sfx.no();
+      showToast('Fuse is already lit — get clear!', 1400);
+      return;
+    }
+    if (state !== 'playing' || !player || !currentLevel) return;
+    if (player.moving) return;
+
+    const idx = currentLevel.targetLookup.get(cellKey(player.cx, player.cy));
+    if (idx === undefined || currentLevel.targets[idx].planted) {
+      sfx.no();
+      if (plantedCount >= currentLevel.targets.length) {
+        showToast('All charges are already planted.', 1700);
+      } else {
+        showToast(prefersTouchUi() ? 'Stand on a glowing weak spot, then tap Plant charge.' : 'Stand on a glowing weak spot and press Space to plant.', 1800);
+      }
+      return;
+    }
+
+    const target = currentLevel.targets[idx];
+    target.planted = true;
+    plantedCount++;
+    const px = cellPX(target.x);
+    const py = cellPX(target.y);
+    score += 50;
+    addFloater('+50', px, py - 20, '#ffd166', 16, 0.9);
+    sparkBurst(px, py - 2, '#ffd166', 10);
+    if (!reduceMotion) shake = Math.max(shake, 3);
+    sfx.plant();
+
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+
+    if (plantedCount >= currentLevel.targets.length) {
+      beginFuse();
+    } else {
+      showToast(`Charge planted — ${plantedCount} of ${currentLevel.targets.length}.`, 1300);
+    }
+  }
+
+  function updateFuseChip() {
+    if (state !== 'fuse') {
+      dom.fuseBanner.hidden = true;
+      return;
+    }
+    dom.fuseBanner.hidden = false;
+    dom.fuseBanner.classList.toggle('is-safe', fuseSafe);
+    setText(dom.fuseBannerText, fuseSafe ? 'Safe — hold tight!' : 'Fuse lit — get clear!');
+  }
+
+  function beginFuse() {
+    state = 'fuse';
+    hideToast();
+    fuseTimer = FUSE_TIME;
+    fuseBeepTimer = 0;
+    const pp = playerPixel();
+    fuseSafe = !isInDangerAt(pp.x, pp.y);
+    dom.fuseBanner.hidden = false;
+    updateFuseChip();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    addFloater('FUSE LIT!', pp.x, pp.y - 46, '#ff9a7f', 16, 1.05);
+    if (!reduceMotion) shake = Math.max(shake, 2);
+    sfx.plant();
+  }
+
+  function detonate() {
+    if (!currentLevel || !player) return;
+
+    if (player.moving) {
+      player.moving = false;
+      player.t = 0;
+      player.digStep = false;
+    }
+    const pp = playerPixel();
+    pendingSafe = !isInDangerAt(pp.x, pp.y);
+
+    clearInputs();
+    state = 'exploding';
+    explosionTimer = 0;
+    dom.fuseBanner.hidden = true;
+    dom.fuseBanner.classList.remove('is-safe');
+
+    if (!pendingSafe) {
+      hearts = Math.max(0, hearts - 1);
+      addFloater('SINGED!', pp.x, pp.y - 30, '#ff9382', 17, 1.4);
+    }
+
+    currentLevel.houseDestroyed = true;
+    spawnHousePieces();
+
+    for (const target of currentLevel.targets) {
+      spawnExplosion(cellPX(target.x), cellPX(target.y), target.index);
+    }
+    for (let i = 0; i < 3; i++) {
+      const px = currentLevel.houseX0 + currentLevel.houseWidth * TILE * (0.2 + 0.3 * i);
+      spawnExplosion(px, SKY_H - 6, 10 + i);
+    }
+
+    shake = reduceMotion ? 0 : 34;
+    flash = reduceMotion ? 0.35 : 0.95;
+    sfx.explosion();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+  }
+
+  function finishLevel() {
+    if (state !== 'exploding' || !currentLevel) return;
+
+    housesDemolished++;
+    let bonus = 0;
+    if (pendingSafe) {
+      bonus = 250 + Math.ceil(timeLeft) * 2 + hearts * 50;
+      score += bonus;
+    }
+    commitBest();
+
+    if (!pendingSafe && hearts <= 0) {
+      state = 'gameover';
+      clearInputs();
+      updateHUD();
+      updateSidePanel();
+      refreshStanding();
+      syncTouchControls();
+      sfx.fail();
+      openGameOverOverlay('blast');
+      return;
+    }
+
+    state = 'levelclear';
+    clearInputs();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    if (pendingSafe) sfx.win();
+    else sfx.fail();
+    openLevelClearOverlay(pendingSafe, bonus);
+  }
+
+  function failAttempt(reason) {
+    if (state !== 'playing' && state !== 'fuse') return;
+    clearInputs();
+    hearts = Math.max(0, hearts - 1);
+    score = levelStartScore;
+    if (player) {
+      player.moving = false;
+      player.digStep = false;
+    }
+    dom.fuseBanner.hidden = true;
+    dom.fuseBanner.classList.remove('is-safe');
+
+    if (hearts <= 0) {
+      state = 'gameover';
+      commitBest();
+      updateHUD();
+      updateSidePanel();
+      refreshStanding();
+      syncTouchControls();
+      sfx.fail();
+      openGameOverOverlay(reason);
+      return;
+    }
+
+    state = 'failed';
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    sfx.fail();
+    openFailOverlay(reason);
+  }
+
+  // -------------------------------------------------------------------------
+  // Pause
+  // -------------------------------------------------------------------------
+
+  function pauseGame(silent = false) {
+    if (state !== 'playing' && state !== 'fuse') return;
+    pausedFrom = state;
+    state = 'paused';
+    clearInputs();
+    updateHUD();
+    updateSidePanel();
+    syncTouchControls();
+    openPauseOverlay();
+    if (!silent) sfx.click();
+  }
+
+  function resumeGame() {
+    if (state !== 'paused') return;
+    state = pausedFrom || 'playing';
+    pausedFrom = null;
+    hideOverlay();
+    clearInputs();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    focusFrame();
+    sfx.click();
+  }
+
+  function restartHouseFromPause() {
+    if (state !== 'paused' || !currentLevel) return;
+    sfx.init();
+    pausedFrom = null;
+    clearInputs();
+    hearts = Math.max(0, hearts - 1);
+    score = levelStartScore;
+    dom.fuseBanner.hidden = true;
+    dom.fuseBanner.classList.remove('is-safe');
+
+    if (hearts <= 0) {
+      state = 'gameover';
+      commitBest();
+      updateHUD();
+      updateSidePanel();
+      refreshStanding();
+      syncTouchControls();
+      sfx.fail();
+      openGameOverOverlay('restart');
+      return;
+    }
+
+    loadLevelData(currentLevel.number, true);
+    state = 'playing';
+    hideOverlay();
+    clearInputs();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    focusFrame();
+    sfx.click();
+    showToast('House restarted. One nerve spent.', 2200);
+  }
+
+  // -------------------------------------------------------------------------
+  // Input handlers
+  // -------------------------------------------------------------------------
+
+  function isInteractiveTarget(target) {
+    return !!(target && target.closest && target.closest('button, a, input, select, textarea, [contenteditable="true"]'));
+  }
+
+  function onKeyDown(event) {
+    const active = state === 'playing' || state === 'fuse';
+
+    if (event.code === 'KeyP' || event.code === 'Escape') {
+      if (state === 'paused') {
+        event.preventDefault();
+        resumeGame();
+        return;
+      }
+      if (active) {
+        event.preventDefault();
+        pauseGame();
+        return;
+      }
+      return;
+    }
+
+    if (event.code === 'KeyM' && !isInteractiveTarget(event.target)) {
+      toggleSound();
+      return;
+    }
+
+    if (active) {
+      const dir = KEY_DIRS[event.code];
+      if (dir) {
+        event.preventDefault();
+        if (!event.repeat) {
+          sfx.init();
+          addInput(`key:${event.code}`, dir);
+        }
+        return;
+      }
+      if (event.code === 'Space') {
+        event.preventDefault();
+        if (!event.repeat) {
+          sfx.init();
+          tryPlant();
+        }
+        return;
+      }
+      return;
+    }
+
+    if (!dom.overlay.hidden && (event.code === 'Enter' || event.code === 'Space') && !isInteractiveTarget(event.target)) {
+      const primary = dom.overlay.querySelector('[data-primary]');
+      if (primary) {
+        event.preventDefault();
+        primary.click();
+      }
+    }
+  }
+
+  function onKeyUp(event) {
+    if (KEY_DIRS[event.code]) removeInput(`key:${event.code}`);
+  }
+
+  function bindTouch() {
+    for (const btn of dom.padButtons) {
+      const dir = btn.dataset.dir;
+      btn.addEventListener('pointerdown', (event) => {
+        if (btn.disabled || !dir) return;
+        sfx.init();
+        event.preventDefault();
+        addInput(`touch:${event.pointerId}`, dir);
+        btn.classList.add('is-pressed');
+      });
+      const release = (event) => {
+        removeInput(`touch:${event.pointerId}`);
+        btn.classList.remove('is-pressed');
+      };
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('pointerleave', release);
+      btn.addEventListener('contextmenu', (event) => event.preventDefault());
+    }
+
+    dom.touchBomb.addEventListener('click', () => {
+      sfx.init();
+      tryPlant();
+    });
+  }
+
+  function bindEvents() {
+    dom.overlay.addEventListener('click', onOverlayClick);
+    dom.soundBtn.addEventListener('click', toggleSound);
+    dom.pauseBtn.addEventListener('click', () => {
+      if (state === 'paused') resumeGame();
+      else if (state === 'playing' || state === 'fuse') pauseGame();
+    });
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearInputs);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && (state === 'playing' || state === 'fuse')) pauseGame(true);
+    });
+
+    bindTouch();
+  }
+
+  // -------------------------------------------------------------------------
+  // Update loop
+  // -------------------------------------------------------------------------
+
+  function update(dt) {
+    if (state === 'menu' || state === 'paused') return;
+    updateEffects(dt);
+
+    if (state === 'playing' || state === 'fuse') {
+      updateMovement(dt);
+      refreshStanding();
+      syncTouchControls();
+    }
+
+    if (state === 'playing') {
+      timeLeft -= dt;
+      if (timeLeft <= 0) {
+        timeLeft = 0;
+        updateTimeHud();
+        failAttempt('timeout');
+        return;
+      }
+      updateTimeHud();
+    } else if (state === 'fuse') {
+      fuseTimer -= dt;
+      fuseBeepTimer -= dt;
+      if (fuseBeepTimer <= 0) {
+        const progress = clamp(1 - fuseTimer / FUSE_TIME, 0, 1);
+        sfx.fuseBeep(progress);
+        fuseBeepTimer = 0.13 + 0.42 * clamp(fuseTimer / FUSE_TIME, 0, 1);
+      }
+
+      const pp = playerPixel();
+      const safeNow = !isInDangerAt(pp.x, pp.y);
+      if (safeNow !== fuseSafe) {
+        fuseSafe = safeNow;
+        updateFuseChip();
+        if (safeNow) {
+          sfx.safe();
+          addFloater('SAFE!', pp.x, pp.y - 36, '#a4f3b3', 16, 0.95);
+        }
+      }
+
+      updateTimeHud();
+      if (fuseTimer <= 0) {
+        fuseTimer = 0;
+        detonate();
+        return;
+      }
+    } else if (state === 'exploding') {
+      explosionTimer += dt;
+      if (explosionTimer >= EXPLOSION_DELAY) finishLevel();
+    }
+  }
+
+  function loop(now) {
+    if (!lastFrame) lastFrame = now;
+    const dt = clamp((now - lastFrame) / 1000, 0, 0.05);
+    lastFrame = now;
+    if (state !== 'paused') visualTime += dt;
+    update(dt);
+    draw(visualTime);
+    window.requestAnimationFrame(loop);
+  }
+
+  // -------------------------------------------------------------------------
+  // Debug helpers (?debug=1) used by the automated smoke test
+  // -------------------------------------------------------------------------
+
+  function debugTeleport(x, y) {
+    if (!currentLevel || !isUnderground(x, y) || currentLevel.tiles[y][x] === 'rock') return false;
+    if (state !== 'playing' && state !== 'fuse') return false;
+    clearInputs();
+    if (player.moving) {
+      player.moving = false;
+      player.t = 0;
+      player.digStep = false;
+    }
+    if (!currentLevel.dug[y][x]) {
+      currentLevel.dug[y][x] = true;
+      dugCount++;
+      const item = currentLevel.items[y][x];
+      if (item) collectItem(x, y, item);
+      renderTerrain();
+    }
+    player.cx = x;
+    player.cy = y;
+    player.from = { x, y };
+    player.to = { x, y };
+    player.t = 0;
+    player.moving = false;
+    player.digStep = false;
+    refreshStanding();
+    updateHUD();
+    updateSidePanel();
+    syncTouchControls();
+    return true;
+  }
+
+  function createDebugApi() {
+    return {
+      snapshot() {
+        return {
+          state,
+          level: currentLevel ? currentLevel.number : 0,
+          name: currentLevel ? currentLevel.name : '',
+          player: player ? { cx: player.cx, cy: player.cy, moving: player.moving, facing: player.facing } : null,
+          targets: currentLevel ? currentLevel.targets.map((t) => ({ x: t.x, y: t.y, planted: t.planted })) : [],
+          planted: plantedCount,
+          score,
+          best,
+          hearts,
+          timeLeft,
+          fuseTimer,
+          fuseSafe,
+          explosionTimer,
+          itemsCollected,
+          totalItems: currentLevel ? currentLevel.totalItems : 0,
+          houseDestroyed: currentLevel ? currentLevel.houseDestroyed : false,
+          housesDemolished,
+          overlayOpen: !dom.overlay.hidden,
+          overlayKind: dom.overlay.dataset.kind || null,
+          levelStartScore,
+          dugCount,
+          particleCount: particles.length,
+          pieceCount: housePieces.length,
+        };
+      },
+      start() {
+        if (state === 'menu' || state === 'gameover') startNewRun();
+      },
+      next() {
+        if (state === 'levelclear') advanceLevel();
+      },
+      retry() {
+        if (state === 'failed') retryLevel();
+      },
+      teleport(x, y) {
+        return debugTeleport(x, y);
+      },
+      plant() {
+        tryPlant();
+      },
+      setTime(seconds) {
+        if (state === 'playing' && Number.isFinite(Number(seconds))) {
+          timeLeft = Math.max(0, Number(seconds));
+          updateTimeHud();
+        }
+      },
+      setFuse(seconds) {
+        if (state === 'fuse' && Number.isFinite(Number(seconds))) fuseTimer = Math.max(0, Number(seconds));
+      },
+      pause() {
+        pauseGame();
+      },
+      resume() {
+        resumeGame();
+      },
+      items() {
+        if (!currentLevel) return [];
+        const out = [];
+        for (let y = GROUND_ROW; y < ROWS; y++) {
+          for (let x = 0; x < COLS; x++) {
+            if (currentLevel.items[y][x]) out.push({ x, y, item: currentLevel.items[y][x], dug: currentLevel.dug[y][x] });
+          }
+        }
+        return out;
+      },
+      rocks() {
+        if (!currentLevel) return [];
+        const out = [];
+        for (let y = GROUND_ROW; y < ROWS; y++) {
+          for (let x = 0; x < COLS; x++) {
+            if (currentLevel.tiles[y][x] === 'rock') out.push({ x, y });
+          }
+        }
+        return out;
+      },
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Boot
+  // -------------------------------------------------------------------------
+
+  function init() {
+    cacheDom();
+    ctx = dom.game.getContext('2d');
+    terrainCanvas = document.createElement('canvas');
+    terrainCanvas.width = W;
+    terrainCanvas.height = H;
+    terrainCtx = terrainCanvas.getContext('2d');
+    dangerPattern = makeDangerPattern();
+
+    best = Math.max(0, Math.floor(loadNumber(SAVE_BEST, 0)));
+    soundEnabled = loadNumber(SAVE_SOUND, 1) !== 0;
+    sfx.setEnabled(soundEnabled);
+    syncSoundUi();
+
+    bindEvents();
+
+    score = 0;
+    hearts = MAX_HEARTS;
+    housesDemolished = 0;
+    state = 'menu';
+    loadLevelData(1, false);
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    mountOverlay(menuHTML(), 'menu');
+
+    if (new URLSearchParams(window.location.search).has('debug')) {
+      debugApi = createDebugApi();
+      window.__BTH__ = debugApi;
+    }
+
+    window.requestAnimationFrame(loop);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

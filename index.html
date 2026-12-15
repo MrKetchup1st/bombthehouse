@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Bomb the House — Dig. Plant. Demolish.</title>
+  <meta name="description" content="Bomb the House is a free 2D browser game: dig tunnels under a house, plant charges on every weak spot, and get clear before the fuse runs out.">
+  <meta name="theme-color" content="#14100d">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Bomb the House">
+  <meta property="og:description" content="Dig deep. Plant charges. Bring it down. A free 2D tunnel-digging game for your browser.">
+  <meta property="og:url" content="https://mrketchup1st.github.io/bombthehouse/">
+  <meta property="og:image" content="https://mrketchup1st.github.io/bombthehouse/assets/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Bomb the House — a mole digs beneath a house as it explodes.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Bomb the House">
+  <meta name="twitter:description" content="Dig deep. Plant charges. Bring it down.">
+  <meta name="twitter:image" content="https://mrketchup1st.github.io/bombthehouse/assets/og-image.png">
+  <meta name="twitter:image:alt" content="Bomb the House — a mole digs beneath a house as it explodes.">
+  <link rel="canonical" href="https://mrketchup1st.github.io/bombthehouse/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#gameFrame">Skip to the game</a>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand" aria-label="Bomb the House">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" role="presentation">
+            <circle cx="21" cy="29" r="14" fill="#ff6b35"/>
+            <path d="M13 29a8 8 0 0 1 8-8" fill="none" stroke="#ffd6c2" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+            <rect x="17.5" y="12.5" width="9.5" height="7" rx="2" fill="#2d1d14" transform="rotate(-12 22 16)"/>
+            <path d="M27 15c3.5-6 8-8 13-6" fill="none" stroke="#ffc857" stroke-width="3" stroke-linecap="round"/>
+            <path d="M40 8.5l2-3M41.5 11.5l4-.8M37 5.5l-.6-3" stroke="#ffe3a1" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <span class="brand-title">Bomb the House</span>
+          <span class="brand-tag">Dig deep. Plant charges. Bring it down.</span>
+        </span>
+      </div>
+
+      <div class="top-actions">
+        <button class="chip-btn" id="soundBtn" type="button" aria-pressed="true" aria-label="Mute sound" title="Mute sound">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9H4z"/>
+            <path d="M16 9c1.5 1.5 1.5 4.5 0 6"/>
+            <path d="M19 6c3 3 3 9 0 12"/>
+            <path class="sound-slash" d="M4 4l16 16" stroke-width="2.4"/>
+          </svg>
+          <span class="chip-label" id="soundLabel">Sound on</span>
+        </button>
+        <button class="chip-btn" id="pauseBtn" type="button" aria-label="Pause game" title="Pause game">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="5" width="4" height="14" rx="1"/>
+            <rect x="14" y="5" width="4" height="14" rx="1"/>
+          </svg>
+          <span class="chip-label" id="pauseLabel">Pause</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <section class="game-col" aria-label="Game">
+        <div class="hud" role="group" aria-label="Game status">
+          <div class="hud-cell">
+            <span class="hud-label">House</span>
+            <span class="hud-value" id="hudLevel">01</span>
+          </div>
+          <div class="hud-cell">
+            <span class="hud-label">Nerves</span>
+            <span class="hud-value hearts" id="hudHearts" aria-label="3 of 3 nerves left">♥♥♥</span>
+          </div>
+          <div class="hud-cell hud-time-cell" id="hudTimeCell">
+            <span class="hud-label" id="hudTimeLabel">Time</span>
+            <span class="hud-value" id="hudTime">01:18</span>
+          </div>
+          <div class="hud-cell hud-plan-cell">
+            <span class="hud-label">Charges</span>
+            <span class="hud-plan">
+              <span class="hud-value" id="hudCharges">0/2</span>
+              <span class="pips" id="hudPips" aria-hidden="true"></span>
+            </span>
+          </div>
+          <div class="hud-cell hud-score-cell">
+            <span class="hud-label">Score</span>
+            <span class="hud-score-wrap">
+              <span class="hud-value" id="hudScore">0</span>
+              <span class="hud-best">Best <b id="hudBest">0</b></span>
+            </span>
+          </div>
+        </div>
+
+        <div class="game-frame" id="gameFrame" tabindex="-1">
+          <canvas id="game" width="960" height="720" role="img" aria-label="Underground cutaway beneath a house. A mole stands at the entrance of a tunnel, ready to dig."></canvas>
+
+          <div class="frame-chip" id="fuseBanner" hidden>
+            <span class="chip-dot" aria-hidden="true"></span>
+            <span id="fuseBannerText">Fuse lit — get clear!</span>
+          </div>
+
+          <div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="overlayTitle">
+            <div class="overlay-card" id="overlayCard">
+              <div class="overlay-inner">
+                <p class="overlay-kicker">Demolition order no. 001</p>
+                <h2 class="overlay-title" id="overlayTitle"><span class="title-accent">Bomb</span><span class="title-line">the House</span></h2>
+                <p class="overlay-lead">Dig beneath the house, plant a charge on every weak spot, and get clear before the fuse burns down.</p>
+                <div class="overlay-actions">
+                  <button class="btn btn-primary" type="button" data-action="start" data-primary>Start digging <span class="btn-arrow" aria-hidden="true">→</span></button>
+                </div>
+                <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="toast" id="toast" role="status" aria-live="polite"></div>
+        </div>
+
+        <div class="touch" id="touchControls" aria-label="Touch controls">
+          <div class="dpad" aria-label="Dig direction">
+            <button class="pad-btn" type="button" data-dir="up" aria-label="Dig up">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+            </button>
+            <button class="pad-btn" type="button" data-dir="left" aria-label="Dig left">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+            </button>
+            <button class="pad-btn" type="button" data-dir="down" aria-label="Dig down">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+            </button>
+            <button class="pad-btn" type="button" data-dir="right" aria-label="Dig right">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+            </button>
+          </div>
+          <div class="touch-actions">
+            <button class="touch-bomb" id="touchBomb" type="button" aria-label="Plant charge">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10" cy="14" r="6"/>
+                <path d="M14 8l3-3M15 5h4M18 5l1-3"/>
+              </svg>
+              <span>Plant charge</span>
+            </button>
+            <p class="touch-note">Hold an arrow to dig. Plant on a weak spot.</p>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side" aria-label="Demolition briefing">
+        <section class="panel order-panel">
+          <div class="panel-topline">
+            <span class="eyebrow">Demolition order</span>
+            <span class="order-no" id="orderNo">No. 001</span>
+          </div>
+          <h2 class="house-name" id="houseName">The Gingerbread Cottage</h2>
+          <p class="house-desc" id="houseDesc">Two weak spots, one smug little chimney, and absolutely no idea what is coming.</p>
+
+          <div class="target-block">
+            <div class="target-head">
+              <span>Weak spots</span>
+              <b id="targetProgressText">0 / 2 charged</b>
+            </div>
+            <div class="target-pips" id="targetPips" aria-hidden="true"></div>
+            <p class="target-help" id="targetHelp">Stand on a glowing weak spot and press Space to plant a charge.</p>
+          </div>
+
+          <div class="stat-strip">
+            <div><span>Time limit</span><b id="sideTime">01:18</b></div>
+            <div><span>Loot</span><b id="sideLoot">0 / 6</b></div>
+            <div><span>Level</span><b id="sideLevel">1</b></div>
+          </div>
+        </section>
+
+        <section class="panel how-panel">
+          <h3 class="panel-title">How to dig</h3>
+          <ul class="key-list">
+            <li>
+              <span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span class="or">or</span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span>
+              <span class="key-desc">Dig and move through dirt</span>
+            </li>
+            <li>
+              <span class="keys"><kbd>Space</kbd></span>
+              <span class="key-desc">Plant a charge while standing on a weak spot</span>
+            </li>
+            <li>
+              <span class="keys"><kbd>P</kbd><span class="or">or</span><kbd>Esc</kbd></span>
+              <span class="key-desc">Pause or resume the dig</span>
+            </li>
+          </ul>
+          <ul class="legend">
+            <li><i class="swatch swatch-rock" aria-hidden="true"></i>Rock can’t be dug</li>
+            <li><i class="swatch swatch-gold" aria-hidden="true"></i>Loot adds score and time</li>
+            <li><i class="swatch swatch-danger" aria-hidden="true"></i>Red tiles are the blast zone</li>
+          </ul>
+        </section>
+
+        <section class="panel tip-panel">
+          <span class="eyebrow">Mole wisdom</span>
+          <p id="tipText">Rock cannot be dug. If a tunnel dead-ends, try a different angle.</p>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <span>A tiny browser game about large explosions.</span>
+      <a href="https://github.com/MrKetchup1st/bombthehouse" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+    </footer>
+  </div>
+
+  <noscript>
+    <div class="noscript">Bomb the House needs JavaScript to run. Enable it and reload the page to start digging.</div>
+  </noscript>
+
+  <script src="game.js"></script>
+</body>
+</html>
