@@ -435,6 +435,11 @@ canvas {
   -webkit-user-select: none;
 }
 
+#game.is-smg-armed {
+  cursor: crosshair;
+  touch-action: none;
+}
+
 /* ---------- Fuse / safety chip ---------- */
 
 .frame-chip {
@@ -762,8 +767,8 @@ canvas {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  max-width: min(100%, 470px);
-  padding: 6px 10px 6px 14px;
+  max-width: min(100%, 560px);
+  padding: 8px 10px 8px 14px;
   border: 1px solid rgba(255, 236, 210, 0.1);
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.035);
@@ -780,19 +785,22 @@ canvas {
 }
 
 .ability-list {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .ability-card {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
   min-height: 32px;
-  padding: 7px 12px;
+  padding: 8px 10px;
   border: 1px solid rgba(255, 236, 210, 0.16);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
@@ -801,6 +809,24 @@ canvas {
   text-align: left;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ability-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 8px;
+  min-width: 0;
+}
+
+.ability-cost {
+  flex: 0 0 auto;
+  color: var(--orange-2);
+  font-size: clamp(8.5px, 1.05cqw, 10px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 
 .ability-card:hover {
@@ -820,12 +846,13 @@ canvas {
 }
 
 .ability-name {
+  min-width: 0;
   color: var(--cream);
   font-family: var(--font-display);
   font-size: clamp(13px, 1.7cqw, 16px);
   font-weight: 900;
   line-height: 1.05;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .ability-desc {
@@ -833,7 +860,7 @@ canvas {
   font-size: clamp(9.5px, 1.2cqw, 11px);
   font-weight: 600;
   line-height: 1.35;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 kbd {
@@ -1712,6 +1739,18 @@ kbd {
     padding: 6px 8px 6px 11px;
   }
 
+  .ability-list {
+    gap: 5px;
+  }
+
+  .ability-card {
+    padding: 6px 8px;
+  }
+
+  .ability-desc {
+    font-size: 9.5px;
+  }
+
   .result-grid {
     gap: 5px;
     width: 100%;
@@ -1791,9 +1830,13 @@ kbd {
     letter-spacing: 0.1em;
   }
 
+  .ability-list {
+    gap: 4px;
+  }
+
   .ability-card {
-    gap: 6px;
-    padding: 6px 9px;
+    gap: 3px;
+    padding: 6px 7px;
   }
 
   .ability-name {
@@ -1801,7 +1844,11 @@ kbd {
   }
 
   .ability-desc {
-    font-size: 9.5px;
+    font-size: 9px;
+  }
+
+  .ability-cost {
+    font-size: 8.5px;
   }
 
   .result-grid {

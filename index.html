@@ -125,9 +125,19 @@
                 <div class="ability-strip" role="group" aria-label="Abilities">
                   <span class="ability-strip-label">Abilities</span>
                   <div class="ability-list">
-                    <button class="ability-card is-selected" type="button" data-action="choose-ability" data-ability="none" aria-pressed="true">
-                      <span class="ability-name">None</span>
+                    <button class="ability-card is-selected" type="button" data-action="choose-ability" data-ability="none" data-cost="0" aria-pressed="true">
+                      <span class="ability-head">
+                        <span class="ability-name">None</span>
+                        <span class="ability-cost">0 coins</span>
+                      </span>
                       <span class="ability-desc">No special effects.</span>
+                    </button>
+                    <button class="ability-card" type="button" data-action="choose-ability" data-ability="smg" data-cost="0" aria-pressed="false">
+                      <span class="ability-head">
+                        <span class="ability-name">Sub machine gun</span>
+                        <span class="ability-cost">0 coins</span>
+                      </span>
+                      <span class="ability-desc">Illegally obtained. The sub machine gun fires at your cursor; it 10-shots cops and has a 0.3 second cooldown.</span>
                     </button>
                   </div>
                 </div>

@@ -58,11 +58,16 @@
   // Cameras slow both walking through old tunnel and digging new soil.
   const CAMERA_SLOW_FACTOR = 0.75;
   const POLICE_DELAY = 60;
-  const POLICE_WAVE_INTERVAL = 60;
+  const POLICE_WAVE_INTERVAL = 45;
   const CAMERA_POLICE_TIMER_RATE = 1.1;
   const POLICE_CAR_FIRST_WAVE = 2;
   const POLICE_CAR_STUN_TIME = 2;
   const POLICE_CAR_SUMMON_INTERVAL = 10;
+  const COP_MAX_HEALTH = 10;
+  const SMG_COOLDOWN = 0.3;
+  const SMG_DAMAGE = 1;
+  const SMG_HIT_RADIUS = 16;
+  const SMG_TRACER_LIFE = 0.12;
   const COP_SIGHT_RANGE = 9;
   const COP_DIG_TIME = 0.24;
   const COP_WALK_TIME = 0.12;
@@ -89,7 +94,6 @@
   const HELI_GUN_MAX_ANGLE = HELI_GUN_REST_ANGLE + HELI_GUN_SWIVEL;
   const HELI_SHOT_INTERVAL = 0.1;
   const HELI_OFFICER_SPEED_BUFF = 1.2;
-  const HELI_POLICE_TIMER_RATE = 2;
   const POLICE_HIT_FEEDBACK_COOLDOWN = 0.12;
   // Police cars drive in from off-screen, then rest on the surface until the
   // tile under them is dug out. Two blocks of falling sets them off.
@@ -233,13 +237,21 @@
     'Any tile outside the red blast zones is safe when the fuse hits zero.',
     'Bombs are planted on the weak spot only. Stand right on the glowing target to plant one.',
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
-    'Cameras spot you instantly and call the cops. Intact cameras and the helicopter shorten the countdown.',
+    'Cameras spot you instantly and call the cops. Intact cameras shorten the first response; backup waves are every 45 seconds.',
     'Cops shoot on sight. Each hit costs 1 health.',
     'The police helicopter needs a one-second gatling spin-up after you surface before it can fire.',
   ];
 
+  const SMG_TIP = 'Sub machine gun: hold left mouse or touch on the game to fire at your cursor. Shots are 0.3s apart; officers drop after 10 hits.';
+
   const ABILITIES = [
-    { id: 'none', name: 'None', description: 'No special effects.' },
+    { id: 'none', name: 'None', description: 'No special effects.', cost: 0 },
+    {
+      id: 'smg',
+      name: 'Sub machine gun',
+      description: 'Illegally obtained. The sub machine gun fires at your cursor; it 10-shots cops and has a 0.3 second cooldown.',
+      cost: 0,
+    },
   ];
 
   // -------------------------------------------------------------------------
@@ -562,6 +574,10 @@
         lastGunshotSfxAt = now;
         noise(0.09, { vol: 0.2, freq: 1500, freqTo: 280 });
         tone(90, 0.1, { type: 'square', vol: 0.11, slideTo: 48 });
+      },
+      smg() {
+        noise(0.055, { vol: 0.14, freq: 2100, freqTo: 700 });
+        tone(125, 0.06, { type: 'square', vol: 0.065, slideTo: 72 });
       },
       copBlast() {
         noise(0.45, { vol: 0.24, freq: 950, freqTo: 85, type: 'lowpass', q: 0.6 });
@@ -3073,6 +3089,7 @@
     drawItems(t);
     drawDigger(t);
     drawPolice(t);
+    drawPlayerShots();
     drawBombs(t);
     drawParticles();
     drawFloaters();
@@ -3202,6 +3219,12 @@
   let pausedFrom = null;
   let soundEnabled = true;
   let selectedAbilityId = 'none';
+  let smgCooldown = 0;
+  let smgHeld = false;
+  let smgPointerId = null;
+  let smgAim = null;
+  let smgShotsFired = 0;
+  let playerShots = [];
   let visualTime = 0;
   let toastTimer = null;
   let lastFrame = 0;
@@ -3380,7 +3403,7 @@
 
     setText(dom.sideLoot, `${itemsCollected} / ${currentLevel.totalItems}`);
     setText(dom.sideLevel, String(currentLevel.number));
-    setText(dom.tipText, TIPS[(currentLevel.number - 1) % TIPS.length]);
+    setText(dom.tipText, selectedAbilityId === 'smg' ? SMG_TIP : TIPS[(currentLevel.number - 1) % TIPS.length]);
   }
 
   function syncSoundUi() {
@@ -3497,6 +3520,12 @@
     nextCarId = 0;
     heli = null;
     policeShots = [];
+    playerShots = [];
+    smgCooldown = 0;
+    smgHeld = false;
+    smgPointerId = null;
+    smgAim = null;
+    smgShotsFired = 0;
     policeHurtFxCooldown = 0;
     shake = 0;
     flash = 0;
@@ -3507,6 +3536,7 @@
     dom.toast.classList.remove('is-visible');
     window.clearTimeout(toastTimer);
     clearTerrainCache();
+    dom.game.classList.toggle('is-smg-armed', selectedAbilityId === 'smg');
     updateHUD();
     updateSidePanel();
     refreshStanding();
@@ -3518,6 +3548,11 @@
     if (dom.padButtons) {
       for (const btn of dom.padButtons) btn.classList.remove('is-pressed');
     }
+    if (smgHeld && dom.game && smgPointerId !== null) {
+      try { dom.game.releasePointerCapture(smgPointerId); } catch (err) { /* ignore */ }
+    }
+    smgHeld = false;
+    smgPointerId = null;
   }
 
   function addInput(id, dir) {
@@ -3635,8 +3670,12 @@
   function abilityStripHTML() {
     const cards = ABILITIES.map((ability) => {
       const selected = ability.id === selectedAbilityId;
-      return `<button class="ability-card${selected ? ' is-selected' : ''}" type="button" data-action="choose-ability" data-ability="${escapeHtml(ability.id)}" aria-pressed="${selected}">
-        <span class="ability-name">${escapeHtml(ability.name)}</span>
+      const cost = `${ability.cost} coin${ability.cost === 1 ? '' : 's'}`;
+      return `<button class="ability-card${selected ? ' is-selected' : ''}" type="button" data-action="choose-ability" data-ability="${escapeHtml(ability.id)}" data-cost="${ability.cost}" aria-pressed="${selected}">
+        <span class="ability-head">
+          <span class="ability-name">${escapeHtml(ability.name)}</span>
+          <span class="ability-cost">${cost}</span>
+        </span>
         <span class="ability-desc">${escapeHtml(ability.description)}</span>
       </button>`;
     }).join('');
@@ -3650,6 +3689,7 @@
 
   function menuHTML() {
     const no = currentLevel ? pad3(currentLevel.number) : '001';
+    const smgHint = selectedAbilityId === 'smg' ? ' · <kbd>Mouse</kbd> aim &amp; hold to fire' : '';
     return `
       <p class="overlay-kicker">Demolition order no. ${no}</p>
       <h2 class="overlay-title" id="overlayTitle"><span class="title-accent">Bomb</span><span class="title-line">the House</span></h2>
@@ -3658,7 +3698,7 @@
         <button class="btn btn-primary" type="button" data-action="start" data-primary>Play <span class="btn-arrow" aria-hidden="true">→</span></button>
       </div>
       ${abilityStripHTML()}
-      <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause</p>
+      <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause${smgHint}</p>
     `;
   }
 
@@ -4232,6 +4272,131 @@
     });
   }
 
+  // -------------------------------------------------------------------------
+  // Sub machine gun ability
+  // -------------------------------------------------------------------------
+
+  function pointerToGameScreen(event) {
+    if (!dom.game) return null;
+    const rect = dom.game.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: clamp(((event.clientX - rect.left) / rect.width) * SCREEN_W, 0, SCREEN_W),
+      y: clamp(((event.clientY - rect.top) / rect.height) * SCREEN_H, 0, SCREEN_H),
+    };
+  }
+
+  function onSmgPointerDown(event) {
+    if (selectedAbilityId !== 'smg') return;
+    if (state !== 'playing' && state !== 'fuse') return;
+    if (event.button !== 0 || smgPointerId !== null) return;
+    const aim = pointerToGameScreen(event);
+    if (!aim) return;
+    smgAim = aim;
+    smgHeld = true;
+    smgPointerId = event.pointerId;
+    sfx.init();
+    focusFrame();
+    event.preventDefault();
+    try { dom.game.setPointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+    tryFireSmg();
+  }
+
+  function onSmgPointerMove(event) {
+    if (selectedAbilityId !== 'smg') return;
+    const aim = pointerToGameScreen(event);
+    if (aim) smgAim = aim;
+  }
+
+  function onSmgPointerEnd(event) {
+    if (smgPointerId === null || event.pointerId !== smgPointerId) return;
+    smgHeld = false;
+    smgPointerId = null;
+    try { dom.game.releasePointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+  }
+
+  function smgAimWorld() {
+    if (!smgAim) return null;
+    return {
+      x: camX + smgAim.x / ZOOM,
+      y: camY + smgAim.y / ZOOM,
+    };
+  }
+
+  function findSmgHit(originX, originY, targetX, targetY) {
+    const dx = targetX - originX;
+    const dy = targetY - originY;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 1) return null;
+    let best = null;
+    for (const cop of policeUnits) {
+      if (cop.hp <= 0) continue;
+      const cx = cellPX(cop.x);
+      const cy = cellPX(cop.y) - 4;
+      const t = clamp(((cx - originX) * dx + (cy - originY) * dy) / len2, 0, 1);
+      const px = originX + dx * t;
+      const py = originY + dy * t;
+      const dist2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+      if (dist2 > SMG_HIT_RADIUS * SMG_HIT_RADIUS) continue;
+      if (!best || t < best.t) best = { cop, t };
+    }
+    return best;
+  }
+
+  function damageCop(cop) {
+    if (!cop || cop.hp <= 0) return;
+    cop.hp = Math.max(0, cop.hp - SMG_DAMAGE);
+    const px = cellPX(cop.x);
+    const py = cellPX(cop.y) - 4;
+    if (cop.hp > 0) {
+      sparkBurst(px, py, '#ffe7b0', 3);
+      return;
+    }
+    policeUnits = policeUnits.filter((unit) => unit !== cop);
+    addFloater('COP DOWN', px, py - 28, '#ffd166', 15, 1.0);
+    sparkBurst(px, py, '#ffd166', 8);
+    updatePoliceHud();
+  }
+
+  function tryFireSmg() {
+    if (selectedAbilityId !== 'smg' || !player || !smgAim) return false;
+    if (state !== 'playing' && state !== 'fuse') return false;
+    if (smgCooldown > 0) return false;
+    const target = smgAimWorld();
+    if (!target) return false;
+    const pp = playerPixel();
+    const originX = pp.x;
+    const originY = pp.y - 4;
+    const hit = findSmgHit(originX, originY, target.x, target.y);
+    const endX = hit ? cellPX(hit.cop.x) : target.x;
+    const endY = hit ? cellPX(hit.cop.y) - 4 : target.y;
+    playerShots.push({
+      x1: originX,
+      y1: originY,
+      x2: endX,
+      y2: endY,
+      life: SMG_TRACER_LIFE,
+      maxLife: SMG_TRACER_LIFE,
+    });
+    if (playerShots.length > 24) playerShots.shift();
+    smgCooldown = SMG_COOLDOWN;
+    smgShotsFired++;
+    sfx.smg();
+    if (hit) damageCop(hit.cop);
+    return true;
+  }
+
+  function updateSmg(dt) {
+    if (smgCooldown > 0) smgCooldown = Math.max(0, smgCooldown - dt);
+    if (playerShots.length) {
+      for (const shot of playerShots) shot.life -= dt;
+      playerShots = playerShots.filter((shot) => shot.life > 0);
+    }
+    if (selectedAbilityId === 'smg' && smgHeld && smgCooldown <= 0) {
+      tryFireSmg();
+    }
+  }
+
   function bindEvents() {
     dom.overlay.addEventListener('click', onOverlayClick);
     dom.soundBtn.addEventListener('click', toggleSound);
@@ -4243,6 +4408,11 @@
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', clearInputs);
+    dom.game.addEventListener('pointerdown', onSmgPointerDown);
+    dom.game.addEventListener('pointermove', onSmgPointerMove);
+    dom.game.addEventListener('lostpointercapture', onSmgPointerEnd);
+    window.addEventListener('pointerup', onSmgPointerEnd);
+    window.addEventListener('pointercancel', onSmgPointerEnd);
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && (state === 'playing' || state === 'fuse')) pauseGame(true);
@@ -4344,6 +4514,7 @@
       id: nextCopId++,
       x,
       y: GROUND_ROW,
+      hp: COP_MAX_HEALTH,
       moveTimer,
       shootTimer: 0,
       sightTime: 0,
@@ -4887,12 +5058,11 @@
     policeShots = policeShots.filter((shot) => shot.life > 0);
   }
 
-  function policeTimerRate() {
+  function policeResponseRate() {
     let rate = 1;
     if (currentLevel && currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed)) {
       rate *= CAMERA_POLICE_TIMER_RATE;
     }
-    if (heli) rate *= HELI_POLICE_TIMER_RATE;
     return rate;
   }
 
@@ -4900,15 +5070,14 @@
     if (policeHurtFxCooldown > 0) policeHurtFxCooldown = Math.max(0, policeHurtFxCooldown - dt);
     if (policeStunTimer > 0) policeStunTimer = Math.max(0, policeStunTimer - dt);
     if (!policeCalled) return;
-    const timerRate = policeTimerRate();
     if (!policeArrived) {
-      policeTimer = Math.max(0, policeTimer - dt * timerRate);
+      policeTimer = Math.max(0, policeTimer - dt * policeResponseRate());
       if (policeTimer <= 0) {
         policeTimer = 0;
         arrivePolice();
       }
     } else {
-      policeWaveTimer = Math.max(0, policeWaveTimer - dt * timerRate);
+      policeWaveTimer = Math.max(0, policeWaveTimer - dt);
       if (policeWaveTimer <= 0) startPoliceWave();
       updatePoliceCars(dt);
       updateCops(dt);
@@ -5400,6 +5569,12 @@
       ctx.fill();
       ctx.restore();
     }
+
+    if (cop.hp < COP_MAX_HEALTH) {
+      const ratio = clamp(cop.hp / COP_MAX_HEALTH, 0, 1);
+      fillRoundRect(ctx, -12, -32, 24, 4.2, 2, 'rgba(7, 12, 20, 0.82)');
+      fillRoundRect(ctx, -10.6, -30.8, 21.2 * ratio, 1.9, 0.95, '#ff5d45');
+    }
     ctx.restore();
   }
 
@@ -5482,6 +5657,25 @@
     ctx.restore();
   }
 
+  function drawPlayerShots() {
+    for (const shot of playerShots) {
+      const k = clamp(shot.life / shot.maxLife, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = k;
+      ctx.strokeStyle = '#c8f4ff';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(shot.x1, shot.y1);
+      ctx.lineTo(shot.x2, shot.y2);
+      ctx.stroke();
+      ctx.fillStyle = '#fff1b8';
+      ctx.beginPath();
+      ctx.arc(shot.x1, shot.y1, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function drawPolice(t) {
     if (!policeCalled) return;
     if (heli) drawHelicopter(t);
@@ -5529,6 +5723,7 @@
 
     if (state === 'playing' || state === 'fuse') {
       updateMovement(dt);
+      updateSmg(dt);
       updateCameras(dt);
       updatePolice(dt);
       refreshStanding();
@@ -5645,7 +5840,11 @@
             heliGunDeploy: HELI_GUN_DEPLOY_TIME,
             heliGunSpinup: HELI_GUN_SPINUP_TIME,
             cameraPoliceTimerRate: CAMERA_POLICE_TIMER_RATE,
-            heliPoliceTimerRate: HELI_POLICE_TIMER_RATE,
+            policeDelay: POLICE_DELAY,
+            policeWaveInterval: POLICE_WAVE_INTERVAL,
+            copMaxHealth: COP_MAX_HEALTH,
+            smgCooldown: SMG_COOLDOWN,
+            smgDamage: SMG_DAMAGE,
             heliOfficerSpeedBuff: HELI_OFFICER_SPEED_BUFF,
           },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
@@ -5672,6 +5871,13 @@
           overlayOpen: !dom.overlay.hidden,
           overlayKind: dom.overlay.dataset.kind || null,
           ability: selectedAbilityId,
+          smg: {
+            cooldown: smgCooldown,
+            held: smgHeld,
+            aim: smgAim ? { x: smgAim.x, y: smgAim.y } : null,
+            shots: smgShotsFired,
+            tracers: playerShots.length,
+          },
           cameraSlow: playerUnderCameraWatch(),
           sound: { enabled: sfx.enabled, active: sfx.activeCount, context: sfx.contextState },
           levelStartScore,
@@ -5689,11 +5895,15 @@
             wave: policeWave,
             waveTimer: policeWaveTimer,
             stunTimer: policeStunTimer,
-            timerRate: policeTimerRate(),
+            timerRate: policeResponseRate(),
+            waveTimerRate: 1,
             officerSpeedBuff: officerSpeedBuff(),
             cops: policeUnits.map((cop) => ({
+              id: cop.id,
               x: cop.x,
               y: cop.y,
+              hp: cop.hp,
+              maxHp: COP_MAX_HEALTH,
               moveTimer: cop.moveTimer,
               sight: cop.sight,
               firing: cop.firing,
