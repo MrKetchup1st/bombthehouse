@@ -57,6 +57,20 @@
   const CAMERA_HOUSE_CLEARANCE = 12;
   // Cameras slow both walking through old tunnel and digging new soil.
   const CAMERA_SLOW_FACTOR = 0.75;
+  // Level 4+ ground sensors cover the other half of the underground: rows
+  // below the camera band, at the same horizontal scan radius. They are buried
+  // one-shot alarm nodes; entering their lower-half band breaks them.
+  const SENSOR_FIRST_COL = CAMERA_FIRST_COL + CAMERA_SPACING / 2;
+  const SENSOR_START_ROW = GROUND_ROW + CAMERA_SCAN_DEPTH;
+  const SENSOR_ROW_MID = SENSOR_START_ROW + Math.floor((ROWS - SENSOR_START_ROW) / 2);
+  const SENSOR_HOUSE_CLEARANCE = CAMERA_HOUSE_CLEARANCE;
+  // Level 4+ water pipes: solid 2x2/3x3 blocks, two mining ticks to burst.
+  // A burst flushes the player through soil toward the nearest surveillance
+  // device, stopping at stone. Big 3x3 pipes also cause dirty water.
+  const PIPE_MIN_LEVEL = 4;
+  const PIPE_HITS_TO_BREAK = 2;
+  const DIRTY_WATER_BLOCKS = 20;
+  const DIRTY_WATER_SLOW_FACTOR = 0.65;
   const POLICE_DELAY = 60;
   const POLICE_WAVE_INTERVAL = 45;
   const CAMERA_POLICE_TIMER_RATE = 1.1;
@@ -68,6 +82,8 @@
   const SMG_DAMAGE = 1;
   const SMG_HIT_RADIUS = 16;
   const SMG_TRACER_LIFE = 0.12;
+  const SMG_MAG_SIZE = 14;
+  const SMG_RELOAD_BLOCKS = 25;
   const COP_SIGHT_RANGE = 9;
   const COP_DIG_TIME = 0.24;
   const COP_WALK_TIME = 0.12;
@@ -240,9 +256,11 @@
     'Cameras spot you instantly and call the cops. Intact cameras shorten the first response; backup waves are every 45 seconds.',
     'Cops shoot on sight. Each hit costs 1 health.',
     'The police helicopter needs a one-second gatling spin-up after you surface before it can fire.',
+    'Level 4+ introduces water pipes and buried ground sensors. Sensors watch the lower half; cameras watch the upper half.',
+    'Breaking a water pipe takes two mining ticks. The burst flushes you toward the nearest camera or ground sensor, tearing through soil but not stone.',
+    'A 3x3 water pipe splashes dirty water on you: walking and digging are slower for the next 20 blocks.',
+    'Ground sensors break after you enter their lower-half scan band, but they still call the police before they go down.',
   ];
-
-  const SMG_TIP = 'Sub machine gun: hold left mouse or touch on the game to fire at your cursor. Shots are 0.3s apart; officers drop after 10 hits.';
 
   const ABILITIES = [
     { id: 'none', name: 'None', description: 'No special effects.', cost: 0 },
@@ -579,6 +597,23 @@
         noise(0.055, { vol: 0.14, freq: 2100, freqTo: 700 });
         tone(125, 0.06, { type: 'square', vol: 0.065, slideTo: 72 });
       },
+      reload() {
+        tone(760, 0.06, { type: 'square', vol: 0.06 });
+        tone(1040, 0.09, { type: 'triangle', vol: 0.08, when: 0.08 });
+      },
+      pipeHit() {
+        noise(0.08, { vol: 0.18, freq: 2600, freqTo: 900, type: 'bandpass', q: 0.8 });
+        tone(190, 0.09, { type: 'square', vol: 0.08, slideTo: 110 });
+      },
+      pipeBurst() {
+        noise(0.75, { vol: 0.34, freq: 1400, freqTo: 140, type: 'lowpass', q: 0.6 });
+        noise(0.4, { vol: 0.18, freq: 3200, freqTo: 1200, type: 'bandpass', q: 0.5, when: 0.05 });
+        tone(88, 0.6, { type: 'sine', vol: 0.22, slideTo: 38 });
+      },
+      sensorDown() {
+        noise(0.2, { vol: 0.16, freq: 2200, freqTo: 500, type: 'bandpass', q: 0.8 });
+        tone(760, 0.16, { type: 'sawtooth', vol: 0.06, slideTo: 140 });
+      },
       copBlast() {
         noise(0.45, { vol: 0.24, freq: 950, freqTo: 85, type: 'lowpass', q: 0.6 });
         tone(74, 0.36, { type: 'sine', vol: 0.2, slideTo: 34 });
@@ -611,7 +646,10 @@
       for (const dir of Object.values(DIRS)) {
         const nx = x + dir.x;
         const ny = y + dir.y;
-        if (!isUnderground(nx, ny, cols) || seen[ny][nx] || tiles[ny][nx] === 'rock') continue;
+        if (!isUnderground(nx, ny, cols) || seen[ny][nx]) continue;
+        // Water pipes are solid until mined. Level generation validates a path
+        // around them so a pipe can never seal off a target.
+        if (tiles[ny][nx] === 'rock' || tiles[ny][nx] === 'pipe') continue;
         seen[ny][nx] = true;
         queue.push([nx, ny]);
       }
@@ -729,6 +767,57 @@
       }
     }
 
+    // Level 4+: big solid water pipes. They are part of the terrain until the
+    // player spends two mining ticks on one; placement never cuts off a target.
+    const pipes = [];
+    if (number >= PIPE_MIN_LEVEL) {
+      const desiredPipeCount = Math.min(6, Math.max(2, Math.round(cols / 250)));
+      const pipeSizes = [2, 3, 2, 3, 2, 3];
+      const minPipeX = Math.max(12, START_COL + 10);
+      for (let i = 0; i < desiredPipeCount; i++) {
+        const size = pipeSizes[i % pipeSizes.length];
+        const maxPipeX = Math.min(cols - size, houseLeft - size - 2);
+        const minPipeY = GROUND_ROW + 2;
+        const maxPipeY = ROWS - size;
+        const spanX = maxPipeX - minPipeX + 1;
+        const spanY = maxPipeY - minPipeY + 1;
+        if (spanX <= 0 || spanY <= 0) continue;
+        for (let attempt = 0; attempt < 700; attempt++) {
+          const px = minPipeX + Math.floor(rng() * spanX);
+          const py = minPipeY + Math.floor(rng() * spanY);
+          let fits = true;
+          for (let yy = py; yy < py + size && fits; yy++) {
+            for (let xx = px; xx < px + size; xx++) {
+              if (tiles[yy][xx] !== 'dirt') {
+                fits = false;
+                break;
+              }
+            }
+          }
+          if (!fits) continue;
+          for (let yy = py; yy < py + size; yy++) {
+            for (let xx = px; xx < px + size; xx++) tiles[yy][xx] = 'pipe';
+          }
+          if (!allTargetsReachable(tiles, targets, cols)) {
+            for (let yy = py; yy < py + size; yy++) {
+              for (let xx = px; xx < px + size; xx++) tiles[yy][xx] = 'dirt';
+            }
+            continue;
+          }
+          pipes.push({
+            id: pipes.length,
+            x: px,
+            y: py,
+            size,
+            hp: PIPE_HITS_TO_BREAK,
+            hits: 0,
+            broken: false,
+          });
+          break;
+        }
+      }
+    }
+
     // Loot: only on cells the player can actually reach.
     const reachable = bfsReach(tiles, cols);
     const lootCandidates = [];
@@ -772,6 +861,26 @@
       }
     }
 
+    // Level 4+: buried ground-sensor nodes. Their scan covers the lower half
+    // (the complement of the camera band). They sit between camera columns so
+    // no vertical slice is watched from top to bottom, and they break once the
+    // player enters that lower-half band.
+    const sensors = [];
+    if (number >= PIPE_MIN_LEVEL) {
+      for (let col = SENSOR_FIRST_COL; col < cols - 30; col += CAMERA_SPACING) {
+        if (col >= houseLeft - SENSOR_HOUSE_CLEARANCE) continue;
+        // Keep the two scan bands apart: a camera and a sensor never share a
+        // horizontal band, so the pair cannot form a full-height alarm wall.
+        if (cameras.some((cam) => Math.abs(cam.col - col) <= CAMERA_SCAN_RADIUS * 2)) continue;
+        const rows = [];
+        for (let y = SENSOR_START_ROW; y < ROWS; y++) rows.push(y);
+        rows.sort((a, b) => Math.abs(a - SENSOR_ROW_MID) - Math.abs(b - SENSOR_ROW_MID));
+        const row = rows.find((y) => tiles[y][col] === 'dirt' && !items[y][col]);
+        if (row === undefined) continue;
+        sensors.push({ col, row, destroyed: false });
+      }
+    }
+
     const level = {
       number,
       cols,
@@ -794,6 +903,8 @@
       items,
       itemCoords,
       cameras,
+      sensors,
+      pipes,
       rng,
       seed,
       houseDestroyed: false,
@@ -1628,6 +1739,135 @@
     terrainChunks.clear();
   }
 
+  function drawPipes(t) {
+    if (!currentLevel || !currentLevel.pipes || !currentLevel.pipes.length) return;
+    const viewLeft = camX - TILE;
+    const viewRight = camX + VIEW_W + TILE;
+    const viewTop = camY - TILE;
+    const viewBottom = camY + VIEW_H + TILE;
+    for (const pipe of currentLevel.pipes) {
+      if (pipe.broken) continue;
+      const px = pipe.x * TILE;
+      const py = pipe.y * TILE;
+      const w = pipe.size * TILE;
+      const h = pipe.size * TILE;
+      if (px + w < viewLeft || px > viewRight || py + h < viewTop || py > viewBottom) continue;
+      const cx = px + w / 2;
+      const cy = py + h / 2;
+      const radius = pipe.size === 2 ? 17 : 23;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 3.2 + pipe.x * 0.7);
+
+      ctx.save();
+      // Soft contact shadow.
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(cx, py + h - 3, w * 0.44, h * 0.12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cylindrical metal body.
+      const body = ctx.createLinearGradient(0, py, 0, py + h);
+      body.addColorStop(0, '#334c58');
+      body.addColorStop(0.12, '#98b5c3');
+      body.addColorStop(0.34, '#d6e8ef');
+      body.addColorStop(0.55, '#8aa5b4');
+      body.addColorStop(0.82, '#455f6d');
+      body.addColorStop(1, '#1c2e38');
+      fillRoundRect(ctx, px + 2, py + 2, w - 4, h - 4, radius, body);
+      ctx.strokeStyle = 'rgba(8, 16, 22, 0.88)';
+      ctx.lineWidth = 2.2;
+      roundRectPath(ctx, px + 2, py + 2, w - 4, h - 4, radius);
+      ctx.stroke();
+
+      // Pressure bands and rivets.
+      for (let i = 1; i < pipe.size; i++) {
+        const bx = px + (w * i) / pipe.size;
+        ctx.fillStyle = 'rgba(15, 30, 38, 0.36)';
+        ctx.fillRect(bx - 3, py + 5, 6, h - 10);
+        ctx.fillStyle = 'rgba(225, 247, 255, 0.2)';
+        ctx.fillRect(bx - 1, py + 6, 1.5, h - 12);
+      }
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillRect(px + radius, py + 7, w - radius * 2, Math.max(2, h * 0.045));
+
+      const boltR = pipe.size === 2 ? 2.8 : 3.4;
+      for (const [bx, by] of [
+        [px + 12, py + 12],
+        [px + w - 12, py + 12],
+        [px + 12, py + h - 12],
+        [px + w - 12, py + h - 12],
+      ]) {
+        ctx.fillStyle = '#1a2a32';
+        ctx.beginPath();
+        ctx.arc(bx, by, boltR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(236, 250, 255, 0.42)';
+        ctx.beginPath();
+        ctx.arc(bx - 0.8, by - 0.8, boltR * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Central valve wheel.
+      const wheelR = pipe.size === 2 ? 14 : 18;
+      ctx.fillStyle = 'rgba(8, 20, 27, 0.62)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, wheelR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#b8d5e0';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, wheelR - 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(190, 226, 238, 0.72)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i++) {
+        const a = (Math.PI / 4) + i * (Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(a) * (wheelR - 5), cy - Math.sin(a) * (wheelR - 5));
+        ctx.lineTo(cx + Math.cos(a) * (wheelR - 5), cy + Math.sin(a) * (wheelR - 5));
+        ctx.stroke();
+      }
+      ctx.fillStyle = pipe.size === 2 ? '#72d8ec' : '#a9c65c';
+      ctx.globalAlpha = 0.65 + 0.3 * pulse;
+      ctx.beginPath();
+      ctx.arc(cx, cy, pipe.size === 2 ? 3.6 : 4.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      if (pipe.size >= 3) {
+        // The big pipe's pressure stained the housing green-brown.
+        ctx.fillStyle = 'rgba(116, 132, 44, 0.13)';
+        roundRectPath(ctx, px + 4, py + 4, w - 8, h - 8, radius - 2);
+        ctx.fill();
+      }
+
+      if (pipe.hp < PIPE_HITS_TO_BREAK) {
+        // One crack after the first hit, plus a few leaking beads.
+        ctx.strokeStyle = 'rgba(8, 16, 22, 0.9)';
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.moveTo(px + w * 0.2, py + h * 0.2);
+        ctx.lineTo(px + w * 0.34, py + h * 0.4);
+        ctx.lineTo(px + w * 0.28, py + h * 0.54);
+        ctx.lineTo(px + w * 0.42, py + h * 0.68);
+        ctx.stroke();
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(px + w * 0.7, py + h * 0.16);
+        ctx.lineTo(px + w * 0.6, py + h * 0.34);
+        ctx.lineTo(px + w * 0.67, py + h * 0.45);
+        ctx.stroke();
+        for (let i = 0; i < 3; i++) {
+          const drip = (t * 0.65 + i * 0.33 + pipe.x * 0.06) % 1;
+          ctx.fillStyle = `rgba(140, 225, 250, ${0.55 * (1 - drip)})`;
+          ctx.beginPath();
+          ctx.ellipse(px + w * (0.38 + i * 0.09), py + h * 0.6 + drip * 24, 2, 3.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Sky, landscape and house drawing
   // -------------------------------------------------------------------------
@@ -2297,6 +2537,19 @@
 
     ctx.save();
     ctx.translate(pp.x + jitter, pp.y);
+
+    if (dirtyWaterBlocks > 0) {
+      // Murky drips clinging to the worker while the dirty-water debuff lasts.
+      for (let i = 0; i < 6; i++) {
+        const fall = (t * 1.1 + i * 0.23) % 1;
+        const dropX = -8 + (i % 3) * 7 + Math.sin(t * 2.1 + i) * 1.5;
+        const dropY = -8 + fall * 24;
+        ctx.fillStyle = `rgba(139, 162, 70, ${0.42 * (1 - fall)})`;
+        ctx.beginPath();
+        ctx.ellipse(dropX, dropY, 1.3, 2.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Contact shadow on the tunnel floor.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
@@ -3080,10 +3333,13 @@
 
     drawSky(t);
     drawTerrainChunks();
+    drawPipes(t);
     drawCameraZones();
+    drawSensorZones();
     drawSurfaceDecor(t);
     drawHouse(t);
     drawCameras(t);
+    drawSensors(t);
     drawTargets(t);
     drawDangerZone(t);
     drawItems(t);
@@ -3116,6 +3372,63 @@
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
 
     drawHousePointer();
+    drawStatusBadge();
+  }
+
+  function drawStatusBadge() {
+    if (!currentLevel || (state !== 'playing' && state !== 'fuse')) return;
+    const rows = [];
+    if (selectedAbilityId === 'smg') {
+      const reloading = smgAmmo <= 0;
+      rows.push({
+        label: reloading ? 'SMG RELOAD' : 'SMG',
+        value: reloading
+          ? `${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks`
+          : `${smgAmmo}/${SMG_MAG_SIZE}${smgAmmo < SMG_MAG_SIZE ? ` · R ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS}` : ''}`,
+        fraction: reloading ? smgMinedSinceReload / SMG_RELOAD_BLOCKS : smgAmmo / SMG_MAG_SIZE,
+        color: reloading ? '#ffd166' : '#8fe9ff',
+      });
+    }
+    if (dirtyWaterBlocks > 0) {
+      rows.push({
+        label: 'DIRTY WATER',
+        value: `${dirtyWaterBlocks} blocks left`,
+        fraction: dirtyWaterBlocks / DIRTY_WATER_BLOCKS,
+        color: '#b8d46a',
+      });
+    }
+    if (!rows.length) return;
+    const w = 224;
+    const rowH = 29;
+    const h = 12 + rows.length * rowH;
+    const x = 14;
+    const y = SCREEN_H - h - 14;
+    ctx.save();
+    fillRoundRect(ctx, x + 1, y + 2.5, w, h, 12, 'rgba(0, 0, 0, 0.32)');
+    fillRoundRect(ctx, x, y, w, h, 12, 'rgba(10, 13, 16, 0.9)');
+    ctx.strokeStyle = 'rgba(255, 224, 190, 0.25)';
+    ctx.lineWidth = 1.2;
+    roundRectPath(ctx, x, y, w, h, 12);
+    ctx.stroke();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const ry = y + 8 + i * rowH;
+      ctx.font = `700 9.5px ${FONT_MONO}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(250, 233, 211, 0.72)';
+      ctx.fillText(row.label, x + 12, ry + 5);
+      ctx.font = `800 10.5px ${FONT_MONO}`;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = row.color;
+      ctx.fillText(row.value, x + w - 12, ry + 5);
+      const barX = x + 12;
+      const barY = ry + 15;
+      const barW = w - 24;
+      fillRoundRect(ctx, barX, barY, barW, 4.5, 2.25, 'rgba(255, 255, 255, 0.12)');
+      fillRoundRect(ctx, barX, barY, barW * clamp(row.fraction, 0, 1), 4.5, 2.25, row.color);
+    }
+    ctx.restore();
   }
 
   function drawHousePointer() {
@@ -3224,6 +3537,9 @@
   let smgPointerId = null;
   let smgAim = null;
   let smgShotsFired = 0;
+  let smgAmmo = SMG_MAG_SIZE;
+  let smgMinedSinceReload = 0;
+  let dirtyWaterBlocks = 0;
   let playerShots = [];
   let visualTime = 0;
   let toastTimer = null;
@@ -3403,7 +3719,7 @@
 
     setText(dom.sideLoot, `${itemsCollected} / ${currentLevel.totalItems}`);
     setText(dom.sideLevel, String(currentLevel.number));
-    setText(dom.tipText, selectedAbilityId === 'smg' ? SMG_TIP : TIPS[(currentLevel.number - 1) % TIPS.length]);
+    setText(dom.tipText, selectedAbilityId === 'smg' ? smgTipText() : TIPS[(currentLevel.number - 1) % TIPS.length]);
   }
 
   function syncSoundUi() {
@@ -3466,6 +3782,7 @@
       facing: 'right',
       stepParity: 0,
       digStep: false,
+      pipeHit: null,
     };
   }
 
@@ -3526,6 +3843,9 @@
     smgPointerId = null;
     smgAim = null;
     smgShotsFired = 0;
+    smgAmmo = SMG_MAG_SIZE;
+    smgMinedSinceReload = 0;
+    dirtyWaterBlocks = 0;
     policeHurtFxCooldown = 0;
     shake = 0;
     flash = 0;
@@ -3587,7 +3907,9 @@
   }
 
   function showLevelStartToast(number) {
-    if (currentLevel && currentLevel.cameras && currentLevel.cameras.length) {
+    if (number >= PIPE_MIN_LEVEL) {
+      showToast(`House ${pad2(number)} — water pipes and ground sensors are in the soil. Head right and watch the lower half.`, 3200);
+    } else if (currentLevel && currentLevel.cameras && currentLevel.cameras.length) {
       showToast(`House ${pad2(number)} — head right and stay deep to evade the cameras.`, 3000);
     } else {
       showToast(`House ${pad2(number)} — head right and dig toward the house.`, 2600);
@@ -3877,6 +4199,7 @@
     if (!currentLevel || currentLevel.dug[y][x]) return;
     currentLevel.dug[y][x] = true;
     dugCount++;
+    noteBlocksMined(1);
     const px = cellPX(x);
     const py = cellPX(y);
     dirtBurst(px, py, 4);
@@ -3893,6 +4216,171 @@
     updateHUD();
   }
 
+  function pipeAtCell(x, y) {
+    if (!currentLevel || !currentLevel.pipes) return null;
+    for (const pipe of currentLevel.pipes) {
+      if (pipe.broken) continue;
+      if (x >= pipe.x && x < pipe.x + pipe.size && y >= pipe.y && y < pipe.y + pipe.size) return pipe;
+    }
+    return null;
+  }
+
+  function lineCellsBetween(x0, y0, x1, y1) {
+    const cells = [];
+    let x = x0;
+    let y = y0;
+    const dx = Math.abs(x1 - x0);
+    const dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    while (x !== x1 || y !== y1) {
+      const e2 = err * 2;
+      if (e2 > -dy) {
+        err -= dy;
+        x += sx;
+      }
+      if (e2 < dx) {
+        err += dx;
+        y += sy;
+      }
+      cells.push({ x, y });
+    }
+    return cells;
+  }
+
+  function nearestSurveillanceDevice(fromX, fromY) {
+    if (!currentLevel) return null;
+    const devices = [];
+    for (const cam of currentLevel.cameras || []) {
+      devices.push({ kind: 'camera', source: cam, x: cam.col, y: GROUND_ROW, destroyed: cam.destroyed });
+    }
+    for (const sensor of currentLevel.sensors || []) {
+      devices.push({ kind: 'sensor', source: sensor, x: sensor.col, y: sensor.row, destroyed: sensor.destroyed });
+    }
+    let best = null;
+    const consider = (device) => {
+      const dx = device.x - fromX;
+      const dy = device.y - fromY;
+      const dist = dx * dx + dy * dy;
+      if (!best || dist < best.dist) best = { ...device, dist };
+    };
+    for (const device of devices) if (!device.destroyed) consider(device);
+    if (!best) for (const device of devices) consider(device);
+    return best;
+  }
+
+  function flushPlayerTowardNearestSurveillance() {
+    if (!player || !currentLevel) return { moved: 0, target: null };
+    const target = nearestSurveillanceDevice(player.cx, player.cy);
+    if (!target) return { moved: 0, target: null };
+    const cells = lineCellsBetween(player.cx, player.cy, target.x, target.y);
+    let moved = 0;
+    let finalX = player.cx;
+    let finalY = player.cy;
+    for (const cell of cells) {
+      const { x, y } = cell;
+      // A ground sensor should be entered (it is a one-shot lower-half alarm).
+      // For a surface camera, stop one cell short so the flush trips it rather
+      // than destroying its post by landing underneath it.
+      if (target.kind === 'camera' && x === target.x && y === target.y) break;
+      if (!isUnderground(x, y)) break;
+      const tile = currentLevel.tiles[y][x];
+      if (tile === 'rock' || tile === 'weak') break;
+      // A second intact pipe is another pressure vessel: the burst cannot
+      // tunnel through it to reach the device.
+      if (pipeAtCell(x, y)) break;
+      if (!currentLevel.dug[y][x]) {
+        currentLevel.dug[y][x] = true;
+        dugCount++;
+        const item = currentLevel.items[y][x];
+        if (item) collectItem(x, y, item);
+        invalidateTerrain(x, y);
+        if (moved % 4 === 2) dirtBurst(cellPX(x), cellPX(y), 2);
+      }
+      finalX = x;
+      finalY = y;
+      moved++;
+    }
+    if (moved > 0) {
+      player.cx = finalX;
+      player.cy = finalY;
+      player.from = { x: finalX, y: finalY };
+      player.to = { x: finalX, y: finalY };
+      player.t = 0;
+      player.moving = false;
+      player.digStep = false;
+      player.pipeHit = null;
+      snapCamera();
+      refreshStanding();
+    }
+    return { moved, target };
+  }
+
+  function burstPipe(pipe) {
+    if (!pipe || pipe.broken) return;
+    pipe.broken = true;
+    pipe.hp = 0;
+    const centerX = (pipe.x + pipe.size / 2) * TILE;
+    const centerY = (pipe.y + pipe.size / 2) * TILE;
+    const cells = pipe.size * pipe.size;
+    for (let y = pipe.y; y < pipe.y + pipe.size; y++) {
+      for (let x = pipe.x; x < pipe.x + pipe.size; x++) {
+        currentLevel.tiles[y][x] = 'dirt';
+        if (!currentLevel.dug[y][x]) {
+          currentLevel.dug[y][x] = true;
+          dugCount++;
+        }
+        currentLevel.items[y][x] = null;
+        invalidateTerrain(x, y);
+      }
+    }
+    noteBlocksMined(cells);
+    sfx.pipeBurst();
+    addFloater('PIPE BURST', centerX, centerY - (pipe.size * TILE) / 2 - 6, '#b9f0ff', 15, 1.1);
+    sparkBurst(centerX, centerY, '#b9f0ff', 14);
+    dirtBurst(centerX, centerY, 8);
+    if (!reduceMotion) {
+      shake = Math.max(shake, 7);
+      flash = Math.max(flash, 0.08);
+    }
+
+    const result = flushPlayerTowardNearestSurveillance();
+    if (pipe.size >= 3) {
+      dirtyWaterBlocks = DIRTY_WATER_BLOCKS;
+      const pp = playerPixel();
+      addFloater(`DIRTY WATER — ${DIRTY_WATER_BLOCKS} BLOCKS`, pp.x, pp.y - 44, '#b8d46a', 14, 1.2);
+    }
+    const targetText = result.target
+      ? (result.target.kind === 'sensor' ? 'a ground sensor' : 'a camera')
+      : 'the surface';
+    showToast(
+      pipe.size >= 3
+        ? `Pipe burst — flushed toward ${targetText}. Dirty water slows you for ${DIRTY_WATER_BLOCKS} blocks.`
+        : `Pipe burst — flushed toward ${targetText}.`,
+      3000
+    );
+    updateHUD();
+    updateSidePanel();
+  }
+
+  function handlePipeHit(pipe) {
+    if (!pipe || pipe.broken) return false;
+    pipe.hits++;
+    pipe.hp = Math.max(0, pipe.hp - 1);
+    const centerX = (pipe.x + pipe.size / 2) * TILE;
+    const centerY = (pipe.y + pipe.size / 2) * TILE;
+    if (pipe.hp > 0) {
+      sfx.pipeHit();
+      sparkBurst(centerX, centerY, '#f0f8ff', 5);
+      if (!reduceMotion) shake = Math.max(shake, 1.8);
+      addFloater('PIPE 1/2', centerX, centerY - (pipe.size * TILE) / 2 - 4, '#d7f4ff', 12, 0.8);
+      return false;
+    }
+    burstPipe(pipe);
+    return true;
+  }
+
   function startStep(dirName) {
     if (!player || !currentLevel) return false;
     const dir = DIRS[dirName];
@@ -3901,6 +4389,26 @@
     const ny = player.cy + dir.y;
     if (!isUnderground(nx, ny)) return false;
     if (currentLevel.tiles[ny][nx] === 'rock') return false;
+
+    const pipe = pipeAtCell(nx, ny);
+    if (pipe) {
+      // A pipe hit is a stationary mining tick. The second tick bursts it and
+      // flushes the player; both ticks consume the normal dig duration.
+      const here = { x: player.cx, y: player.cy };
+      player.from = here;
+      player.to = here;
+      player.moving = true;
+      player.t = 0;
+      player.duration = DIG_TIME;
+      player.facing = dirName;
+      player.digStep = true;
+      player.pipeHit = pipe;
+      player.stepParity ^= 1;
+      bumpCooldown = 0;
+      standingTarget = -1;
+      dom.touchBomb.classList.remove('is-ready');
+      return true;
+    }
 
     const wasDug = currentLevel.dug[ny][nx];
     const from = { x: player.cx, y: player.cy };
@@ -3915,6 +4423,7 @@
     player.duration = wasDug ? WALK_TIME : DIG_TIME;
     player.facing = dirName;
     player.digStep = !wasDug;
+    player.pipeHit = null;
     player.stepParity ^= 1;
     if (wasDug && visualTime - lastMoveSfxAt >= 0.06) {
       sfx.step();
@@ -3942,10 +4451,11 @@
 
   function updateMovement(dt) {
     const slow = playerUnderCameraWatch() ? CAMERA_SLOW_FACTOR : 1;
-    const speed = (state === 'fuse' ? 1.1 : 1) * slow;
+    const dirtySlow = dirtyWaterBlocks > 0 ? DIRTY_WATER_SLOW_FACTOR : 1;
+    const speed = (state === 'fuse' ? 1.1 : 1) * slow * dirtySlow;
     // Treat frame time as a travel budget so movement stays consistent even when
-    // a frame has to cover more than one cell. Cameras scale that budget, so
-    // both digging and walking through old tunnel take longer while watched.
+    // a frame has to cover more than one cell. Cameras and dirty water scale
+    // that budget, so both digging and walking stay reliable while slowed.
     let budget = dt * speed;
     if (bumpCooldown > 0) bumpCooldown -= dt;
 
@@ -3959,7 +4469,21 @@
         budget -= left;
         player.t = player.duration;
         player.moving = false;
+        const pipeHit = player.pipeHit;
+        player.pipeHit = null;
         player.digStep = false;
+        if (pipeHit) {
+          const burst = handlePipeHit(pipeHit);
+          if (burst) break;
+        } else if (dirtyWaterBlocks > 0) {
+          // "20 blocks" is a distance: old tunnel and newly dug blocks both
+          // count as the player works the dirty water off.
+          dirtyWaterBlocks--;
+          if (dirtyWaterBlocks === 0) {
+            const pp = playerPixel();
+            addFloater('DIRTY WATER GONE', pp.x, pp.y - 38, '#b8d46a', 12, 0.85);
+          }
+        }
       }
       if (!inputs.length) break;
 
@@ -4293,6 +4817,11 @@
     const aim = pointerToGameScreen(event);
     if (!aim) return;
     smgAim = aim;
+    if (smgAmmo <= 0) {
+      sfx.no();
+      showToast(`SMG empty — mine ${Math.max(1, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`, 1700);
+      return;
+    }
     smgHeld = true;
     smgPointerId = event.pointerId;
     sfx.init();
@@ -4358,10 +4887,40 @@
     updatePoliceHud();
   }
 
+  function smgTipText() {
+    if (smgAmmo <= 0) {
+      return `SMG empty — mine ${Math.max(0, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`;
+    }
+    const reload = smgAmmo < SMG_MAG_SIZE
+      ? ` Reload: ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks mined.`
+      : ` Reloads after mining ${SMG_RELOAD_BLOCKS} blocks.`;
+    return `SMG ${smgAmmo}/${SMG_MAG_SIZE} rounds. Hold mouse/touch to fire at your cursor.${reload}`;
+  }
+
+  function refreshSmgTip() {
+    if (selectedAbilityId === 'smg' && currentLevel) setText(dom.tipText, smgTipText());
+  }
+
+  function noteBlocksMined(count = 1) {
+    if (selectedAbilityId !== 'smg' || !player) return;
+    if (smgAmmo >= SMG_MAG_SIZE) return;
+    smgMinedSinceReload += count;
+    if (smgMinedSinceReload >= SMG_RELOAD_BLOCKS) {
+      smgAmmo = SMG_MAG_SIZE;
+      smgMinedSinceReload = 0;
+      const pp = playerPixel();
+      addFloater('SMG RELOADED', pp.x, pp.y - 50, '#bcecff', 14, 1.0);
+      sfx.reload();
+      showToast(`SMG reloaded — ${SMG_MAG_SIZE} rounds ready.`, 1600);
+    }
+    refreshSmgTip();
+  }
+
   function tryFireSmg() {
     if (selectedAbilityId !== 'smg' || !player || !smgAim) return false;
     if (state !== 'playing' && state !== 'fuse') return false;
     if (smgCooldown > 0) return false;
+    if (smgAmmo <= 0) return false;
     const target = smgAimWorld();
     if (!target) return false;
     const pp = playerPixel();
@@ -4381,8 +4940,13 @@
     if (playerShots.length > 24) playerShots.shift();
     smgCooldown = SMG_COOLDOWN;
     smgShotsFired++;
+    smgAmmo = Math.max(0, smgAmmo - 1);
     sfx.smg();
     if (hit) damageCop(hit.cop);
+    if (smgAmmo === 0) {
+      showToast(`SMG empty — mine ${Math.max(1, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`, 2100);
+    }
+    refreshSmgTip();
     return true;
   }
 
@@ -4392,7 +4956,7 @@
       for (const shot of playerShots) shot.life -= dt;
       playerShots = playerShots.filter((shot) => shot.life > 0);
     }
-    if (selectedAbilityId === 'smg' && smgHeld && smgCooldown <= 0) {
+    if (selectedAbilityId === 'smg' && smgHeld && smgCooldown <= 0 && smgAmmo > 0) {
       tryFireSmg();
     }
   }
@@ -4477,14 +5041,41 @@
     }
   }
 
-  function callPolice(cam) {
+  function callPolice(source = null, kind = 'camera') {
     if (policeCalled) return;
     policeCalled = true;
     policeTimer = POLICE_DELAY;
-    cam.progress = 1;
+    if (kind === 'camera' && source) source.progress = 1;
     sfx.police();
-    showToast('Camera tripped — police are on the way.', 3200);
+    showToast(
+      kind === 'sensor'
+        ? 'Ground sensor tripped — police are on the way.'
+        : 'Camera tripped — police are on the way.',
+      3200
+    );
     updatePoliceHud();
+  }
+
+  function sensorSeesPlayer(sensor) {
+    if (!player || !sensor || sensor.destroyed) return false;
+    if (player.cy < SENSOR_START_ROW) return false;
+    return Math.abs(player.cx - sensor.col) <= CAMERA_SCAN_RADIUS;
+  }
+
+  function updateGroundSensors() {
+    if (!currentLevel || !currentLevel.sensors) return;
+    if (state !== 'playing' && state !== 'fuse') return;
+    for (const sensor of currentLevel.sensors) {
+      if (sensor.destroyed || !sensorSeesPlayer(sensor)) continue;
+      sensor.destroyed = true;
+      const px = cellPX(sensor.col);
+      const py = cellPX(sensor.row);
+      sparkBurst(px, py, '#9ceeff', 12);
+      smokeBurst(px, py, 3);
+      addFloater('SENSOR DOWN', px, py - 18, '#b8f4ff', 13, 0.9);
+      sfx.sensorDown();
+      if (!policeCalled) callPolice(null, 'sensor');
+    }
   }
 
   function updatePoliceHud() {
@@ -4563,6 +5154,7 @@
     if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
     if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
     if (currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed && cam.col === col)) return true;
+    if (currentLevel.sensors && currentLevel.sensors.some((sensor) => !sensor.destroyed && sensor.col === col)) return true;
     if (currentLevel.tiles[GROUND_ROW][col] === 'rock') return true;
     return false;
   }
@@ -4588,6 +5180,7 @@
     if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
     if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
     if (currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed && cam.col === col)) return true;
+    if (currentLevel.sensors && currentLevel.sensors.some((sensor) => !sensor.destroyed && sensor.col === col)) return true;
     if (strict) {
       if (currentLevel.dug[GROUND_ROW][col]) return true;
       if (currentLevel.tiles[GROUND_ROW][col] === 'rock') return true;
@@ -4732,6 +5325,9 @@
       if (!isUnderground(nx, ny)) continue;
       if (nx === player.cx && ny === player.cy) continue;
       if (copAt(nx, ny, cop)) continue;
+      // Cops cannot tunnel through pressurised water pipes; those are the
+      // player's hazard to trigger.
+      if (pipeAtCell(nx, ny)) continue;
       return option;
     }
     return null;
@@ -4821,6 +5417,7 @@
     for (let i = 1; i <= COP_CHARGE_REACH; i++) {
       const x = cop.x + dir * i;
       if (!isUnderground(x, row)) break;
+      if (currentLevel.tiles[row][x] === 'pipe') break;
       currentLevel.dug[row][x] = true;
       if (currentLevel.tiles[row][x] === 'rock') currentLevel.tiles[row][x] = 'dirt';
       currentLevel.items[row][x] = null;
@@ -5114,6 +5711,121 @@
       }
     }
     ctx.restore();
+  }
+
+  function drawSensorZones() {
+    if (!currentLevel || !currentLevel.sensors || !currentLevel.sensors.length) return;
+    const topRow = SENSOR_START_ROW;
+    const bottomRow = ROWS - 1;
+    const viewLeft = camX - TILE;
+    const viewRight = camX + VIEW_W + TILE;
+    const viewTop = camY - TILE;
+    const viewBottom = camY + VIEW_H + TILE;
+    ctx.save();
+    ctx.fillStyle = 'rgba(74, 215, 232, 0.095)';
+    ctx.strokeStyle = 'rgba(130, 231, 250, 0.23)';
+    ctx.lineWidth = 1;
+    for (const sensor of currentLevel.sensors) {
+      if (sensor.destroyed) continue;
+      const leftCol = Math.max(0, sensor.col - CAMERA_SCAN_RADIUS);
+      const rightCol = Math.min(mapCols() - 1, sensor.col + CAMERA_SCAN_RADIUS);
+      for (let row = topRow; row <= bottomRow; row++) {
+        const y = row * TILE;
+        if (y + TILE < viewTop || y > viewBottom) continue;
+        for (let col = leftCol; col <= rightCol; col++) {
+          const x = col * TILE;
+          if (x + TILE < viewLeft || x > viewRight) continue;
+          ctx.fillRect(x, y, TILE, TILE);
+          ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawSensors(t) {
+    if (!currentLevel || !currentLevel.sensors) return;
+    const left = camX - 60;
+    const right = camX + VIEW_W + 60;
+    for (const sensor of currentLevel.sensors) {
+      const px = cellPX(sensor.col);
+      const py = cellPX(sensor.row);
+      if (px < left || px > right || py < camY - 60 || py > camY + VIEW_H + 60) continue;
+      ctx.save();
+      if (sensor.destroyed) {
+        // Broken plate and cracked lens: the lower-half watch zone is gone.
+        fillRoundRect(ctx, px - 14, py - 14, 28, 28, 8, 'rgba(20, 30, 36, 0.92)');
+        ctx.strokeStyle = 'rgba(88, 118, 126, 0.8)';
+        ctx.lineWidth = 1.4;
+        roundRectPath(ctx, px - 14, py - 14, 28, 28, 8);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(167, 204, 210, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(px - 10, py - 8);
+        ctx.lineTo(px - 2, py);
+        ctx.lineTo(px - 8, py + 9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(px + 8, py - 10);
+        ctx.lineTo(px + 2, py - 2);
+        ctx.lineTo(px + 10, py + 6);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(106, 140, 148, 0.6)';
+        ctx.beginPath();
+        ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+
+      const pulse = 0.5 + 0.5 * Math.sin(t * 3.8 + sensor.col * 0.4 + sensor.row * 0.7);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(px, py, 2, px, py, 30 + pulse * 5);
+      glow.addColorStop(0, `rgba(98, 226, 246, ${0.18 + pulse * 0.08})`);
+      glow.addColorStop(0.55, 'rgba(66, 188, 214, 0.08)');
+      glow.addColorStop(1, 'rgba(66, 188, 214, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(px, py, 36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Low profile plate set into the soil.
+      fillRoundRect(ctx, px - 15, py - 15, 30, 30, 8, '#10232c');
+      ctx.strokeStyle = 'rgba(8, 17, 22, 0.95)';
+      ctx.lineWidth = 1.8;
+      roundRectPath(ctx, px - 15, py - 15, 30, 30, 8);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(141, 226, 239, 0.52)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(px, py, 10.5 + pulse * 1.6, 0, Math.PI * 2);
+      ctx.stroke();
+      // Four small sensor studs.
+      for (let i = 0; i < 4; i++) {
+        const a = Math.PI / 4 + i * Math.PI / 2;
+        ctx.fillStyle = 'rgba(189, 237, 247, 0.55)';
+        ctx.beginPath();
+        ctx.arc(px + Math.cos(a) * 10.5, py + Math.sin(a) * 10.5, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Lens.
+      ctx.fillStyle = '#071217';
+      ctx.beginPath();
+      ctx.arc(px, py, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(121, 239, 255, ${0.55 + pulse * 0.35})`;
+      ctx.beginPath();
+      ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(250, 255, 255, 0.75)';
+      ctx.beginPath();
+      ctx.arc(px - 1.2, py - 1.2, 1.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   function drawCameras(t) {
@@ -5725,6 +6437,7 @@
       updateMovement(dt);
       updateSmg(dt);
       updateCameras(dt);
+      updateGroundSensors();
       updatePolice(dt);
       refreshStanding();
       syncTouchControls();
@@ -5778,6 +6491,7 @@
 
   function debugTeleport(x, y) {
     if (!currentLevel || !isUnderground(x, y) || currentLevel.tiles[y][x] === 'rock') return false;
+    if (pipeAtCell(x, y)) return false;
     if (state !== 'playing' && state !== 'fuse') return false;
     clearInputs();
     if (player.moving) {
@@ -5809,8 +6523,14 @@
 
   function debugDig(x, y) {
     if (!currentLevel || !isUnderground(x, y) || currentLevel.tiles[y][x] === 'rock') return false;
+    const pipe = pipeAtCell(x, y);
+    if (pipe) {
+      handlePipeHit(pipe);
+      return true;
+    }
     if (!currentLevel.dug[y][x]) {
       currentLevel.dug[y][x] = true;
+      noteBlocksMined(1);
       invalidateTerrain(x, y);
     }
     return true;
@@ -5845,13 +6565,26 @@
             copMaxHealth: COP_MAX_HEALTH,
             smgCooldown: SMG_COOLDOWN,
             smgDamage: SMG_DAMAGE,
+            smgMagSize: SMG_MAG_SIZE,
+            smgReloadBlocks: SMG_RELOAD_BLOCKS,
+            pipeHitsToBreak: PIPE_HITS_TO_BREAK,
+            dirtyWaterBlocks: DIRTY_WATER_BLOCKS,
+            dirtyWaterSlowFactor: DIRTY_WATER_SLOW_FACTOR,
+            sensorScanStartRow: SENSOR_START_ROW,
+            sensorScanRadius: CAMERA_SCAN_RADIUS,
             heliOfficerSpeedBuff: HELI_OFFICER_SPEED_BUFF,
           },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
           houseLeft: currentLevel ? currentLevel.houseLeft : null,
           houseRight: currentLevel ? currentLevel.houseRight : null,
           name: currentLevel ? currentLevel.name : '',
-          player: player ? { cx: player.cx, cy: player.cy, moving: player.moving, facing: player.facing } : null,
+          player: player ? {
+            cx: player.cx,
+            cy: player.cy,
+            moving: player.moving,
+            facing: player.facing,
+            pipeHit: !!player.pipeHit,
+          } : null,
           targets: currentLevel ? currentLevel.targets.map((t) => ({ x: t.x, y: t.y, planted: t.planted })) : [],
           planted: plantedCount,
           score,
@@ -5877,7 +6610,37 @@
             aim: smgAim ? { x: smgAim.x, y: smgAim.y } : null,
             shots: smgShotsFired,
             tracers: playerShots.length,
+            ammo: smgAmmo,
+            magSize: SMG_MAG_SIZE,
+            minedSinceReload: smgMinedSinceReload,
+            reloadBlocks: SMG_RELOAD_BLOCKS,
           },
+          dirtyWater: {
+            blocks: dirtyWaterBlocks,
+            maxBlocks: DIRTY_WATER_BLOCKS,
+            slowFactor: DIRTY_WATER_SLOW_FACTOR,
+          },
+          pipes: currentLevel && currentLevel.pipes
+            ? currentLevel.pipes.map((pipe) => ({
+              id: pipe.id,
+              x: pipe.x,
+              y: pipe.y,
+              size: pipe.size,
+              hp: pipe.hp,
+              hits: pipe.hits,
+              broken: pipe.broken,
+            }))
+            : [],
+          sensors: currentLevel && currentLevel.sensors
+            ? currentLevel.sensors.map((sensor) => ({
+              col: sensor.col,
+              row: sensor.row,
+              destroyed: sensor.destroyed,
+              seesPlayer: sensorSeesPlayer(sensor),
+              coverageStartRow: SENSOR_START_ROW,
+              coverageRadius: CAMERA_SCAN_RADIUS,
+            }))
+            : [],
           cameraSlow: playerUnderCameraWatch(),
           sound: { enabled: sfx.enabled, active: sfx.activeCount, context: sfx.contextState },
           levelStartScore,
@@ -5987,11 +6750,13 @@
       },
       cell(x, y) {
         if (!currentLevel || !isUnderground(x, y)) return null;
+        const pipe = pipeAtCell(x, y);
         return {
           x,
           y,
           dug: currentLevel.dug[y][x],
           rock: currentLevel.tiles[y][x] === 'rock',
+          pipe: pipe ? pipe.id : null,
           item: currentLevel.items[y][x],
         };
       },
