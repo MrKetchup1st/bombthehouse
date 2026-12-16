@@ -82,6 +82,9 @@
   const HELI_GUN_LENGTH = 34;
   const HELI_GUN_BARRELS = 6;
   const HELI_GUN_DEPLOY_TIME = 1.2;
+  const HELI_GUN_SPINUP_TIME = 1;
+  const HELI_GUN_IDLE_SPIN = 8;
+  const HELI_GUN_MAX_SPIN = 34;
   const HELI_GUN_REST_ANGLE = Math.PI / 4;
   const HELI_GUN_SWIVEL = Math.PI / 12;
   const HELI_GUN_MIN_ANGLE = HELI_GUN_REST_ANGLE - HELI_GUN_SWIVEL;
@@ -234,7 +237,7 @@
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
     'A full camera bar calls the cops. Intact cameras and the helicopter shorten the countdown.',
     'Cops shoot on sight. Each hit costs 1 health.',
-    'The police helicopter only fires while you are at the surface; on wave 1 it only spotlights.',
+    'The police helicopter needs a one-second gatling spin-up after you surface before it can fire.',
   ];
 
   const ABILITIES = [
@@ -4374,6 +4377,7 @@
       shotsFired: 0,
       gunAngle: HELI_GUN_REST_ANGLE,
       gunDeploy: 0,
+      spinup: 0,
       spin: 0,
       muzzleFlash: 0,
     };
@@ -4798,15 +4802,17 @@
       heli.gunDeploy = 0;
     }
     const ready = armed && heli.gunDeploy >= 1;
-    const spinRate = ready ? (surfaced ? 34 : 8) : armed ? 24 : 0;
-    heli.spin = (heli.spin + dt * spinRate) % (Math.PI * 2);
-    heli.muzzleFlash = Math.max(0, heli.muzzleFlash - dt);
-    if (armed) {
-      heli.shotTimer -= dt;
-    } else {
-      heli.shotTimer = Math.max(heli.shotTimer, HELI_SHOT_INTERVAL * 2);
-    }
     if (ready && surfaced) {
+      heli.spinup = Math.min(1, heli.spinup + dt / HELI_GUN_SPINUP_TIME);
+    } else {
+      heli.spinup = 0;
+    }
+    const revved = ready && surfaced && heli.spinup >= 1;
+    const idleSpin = armed ? HELI_GUN_IDLE_SPIN : 0;
+    heli.spin = (heli.spin + dt * (idleSpin + (HELI_GUN_MAX_SPIN - idleSpin) * heli.spinup)) % (Math.PI * 2);
+    heli.muzzleFlash = Math.max(0, heli.muzzleFlash - dt);
+    if (revved) {
+      heli.shotTimer -= dt;
       let fired = 0;
       while (heli.shotTimer <= 0 && fired < 2) {
         heli.shotTimer += HELI_SHOT_INTERVAL;
@@ -4815,8 +4821,8 @@
         firePoliceShot(aim.muzzleX, aim.muzzleY);
         fired++;
       }
-    } else if (ready) {
-      heli.shotTimer = Math.max(heli.shotTimer, 0.25);
+    } else {
+      heli.shotTimer = Math.max(0, heli.shotTimer - dt);
     }
   }
 
@@ -5636,6 +5642,7 @@
             copChargeCooldown: COP_CHARGE_COOLDOWN,
             carSummonInterval: POLICE_CAR_SUMMON_INTERVAL,
             heliGunDeploy: HELI_GUN_DEPLOY_TIME,
+            heliGunSpinup: HELI_GUN_SPINUP_TIME,
             cameraPoliceTimerRate: CAMERA_POLICE_TIMER_RATE,
             heliPoliceTimerRate: HELI_POLICE_TIMER_RATE,
             heliOfficerSpeedBuff: HELI_OFFICER_SPEED_BUFF,
@@ -5713,8 +5720,10 @@
               shots: heli.shotsFired,
               gunAngleDeg: heli.gunAngle * 180 / Math.PI,
               gunDeploy: heli.gunDeploy,
+              spinup: heli.spinup,
               armed: policeWave >= 2,
               ready: policeWave >= 2 && heli.gunDeploy >= 1,
+              revved: policeWave >= 2 && heli.gunDeploy >= 1 && heli.spinup >= 1 && player && player.cy <= GROUND_ROW,
               shotTimer: heli.shotTimer,
               spin: heli.spin,
               muzzleFlash: heli.muzzleFlash,
