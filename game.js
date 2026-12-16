@@ -50,14 +50,33 @@
   const CAMERA_DECAY_TIME = 10;
   const CAMERA_HOUSE_CLEARANCE = 12;
   const POLICE_DELAY = 60;
+  const POLICE_WAVE_INTERVAL = 60;
+  const POLICE_CAR_FIRST_WAVE = 2;
+  const POLICE_CAR_STUN_TIME = 2;
   const COP_SIGHT_RANGE = 9;
   const COP_DIG_TIME = 0.16;
   const COP_WALK_TIME = 0.12;
   const COP_SHOT_DELAY = 0.55;
   const COP_SHOT_INTERVAL = 1.5;
   const HELI_FOLLOW_RATE = 6;
+  // The chopper sits slightly right of the player. Its turret rests at a
+  // 45-degree down-left angle and can swivel 15 degrees either way.
+  const HELI_OFFSET_X = 96;
+  const HELI_GUN_PIVOT_X = -15;
+  const HELI_GUN_PIVOT_Y = 4;
+  const HELI_GUN_LENGTH = 22;
+  const HELI_GUN_REST_ANGLE = Math.PI / 4;
+  const HELI_GUN_SWIVEL = Math.PI / 12;
+  const HELI_GUN_MIN_ANGLE = HELI_GUN_REST_ANGLE - HELI_GUN_SWIVEL;
+  const HELI_GUN_MAX_ANGLE = HELI_GUN_REST_ANGLE + HELI_GUN_SWIVEL;
   const HELI_SHOT_INTERVAL = 1.6;
   const POLICE_HIT_COOLDOWN = 0.85;
+  // Police cars drive in from off-screen, then rest on the surface until the
+  // tile under them is dug out. Two blocks of falling sets them off.
+  const CAR_DRIVE_SPEED = TILE * 6;
+  const CAR_APPROACH_DISTANCE = TILE * 12;
+  const CAR_FALL_ACCEL = 900;
+  const CAR_FALL_EXPLODE_DISTANCE = TILE * 2;
   // Terrain is rendered lazily in small chunks instead of one 40,000px canvas.
   const CHUNK_COLS = 8;
   const CHUNK_ROWS = 8;
@@ -185,7 +204,7 @@
 
   const TIPS = [
     'Rock cannot be dug. If a tunnel dead-ends, try a different angle.',
-    'Cameras scan the top rows. Tunnel deeper to stay unseen.',
+    'Cameras watch yellow tiles. Dig under a post to knock it down.',
     'Gold adds 50 points. Gems add 150 points and are always worth the detour.',
     'The fuse only starts once the charge is planted. Leave yourself a clear way out.',
     'You can keep digging during the fuse, but a tunnel you already dug is faster to run through.',
@@ -480,6 +499,14 @@
         tone(170, 0.13, { type: 'sawtooth', vol: 0.14, slideTo: 85 });
         noise(0.09, { vol: 0.09, freq: 600, freqTo: 180 });
       },
+      cameraDown() {
+        noise(0.16, { vol: 0.16, freq: 1600, freqTo: 260, type: 'bandpass', q: 0.8 });
+        tone(210, 0.18, { type: 'square', vol: 0.08, slideTo: 70 });
+      },
+      carExplosion() {
+        noise(0.55, { vol: 0.28, freq: 1200, freqTo: 110, type: 'lowpass', q: 0.6 });
+        tone(76, 0.45, { type: 'sine', vol: 0.24, slideTo: 32 });
+      },
     };
   })();
 
@@ -651,7 +678,7 @@
     if (number > 1) {
       for (let col = CAMERA_FIRST_COL; col < COLS - 30; col += CAMERA_SPACING) {
         if (col >= houseLeft - CAMERA_HOUSE_CLEARANCE) continue;
-        cameras.push({ col, progress: 0, scanning: false });
+        cameras.push({ col, progress: 0, scanning: false, destroyed: false });
       }
     }
 
@@ -3065,7 +3092,13 @@
   let policeCalled = false;
   let policeTimer = 0;
   let policeArrived = false;
+  let policeWave = 0;
+  let policeWaveTimer = 0;
+  let policeStunTimer = 0;
   let policeUnits = [];
+  let policeCars = [];
+  let nextCopId = 0;
+  let nextCarId = 0;
   let heli = null;
   let policeShots = [];
   let policeHitCooldown = 0;
@@ -3376,7 +3409,13 @@
     policeCalled = false;
     policeTimer = 0;
     policeArrived = false;
+    policeWave = 0;
+    policeWaveTimer = 0;
+    policeStunTimer = 0;
     policeUnits = [];
+    policeCars = [];
+    nextCopId = 0;
+    nextCarId = 0;
     heli = null;
     policeShots = [];
     policeHitCooldown = 0;
@@ -4098,14 +4137,41 @@
   // -------------------------------------------------------------------------
 
   function cameraSeesPlayer(cam) {
-    if (!player) return false;
+    if (!player || cam.destroyed) return false;
     if (player.cy < GROUND_ROW || player.cy >= GROUND_ROW + CAMERA_SCAN_DEPTH) return false;
     return Math.abs(player.cx - cam.col) <= CAMERA_SCAN_RADIUS;
   }
 
+  function destroyCamera(cam) {
+    if (!cam || cam.destroyed) return;
+    cam.destroyed = true;
+    cam.scanning = false;
+    cam.progress = 0;
+    const px = cellPX(cam.col);
+    const py = SKY_H - 14;
+    sparkBurst(px, py, '#ffd166', 12);
+    smokeBurst(px, py, 3);
+    addFloater('CAMERA DOWN', px, py - 18, '#ffe08a', 13, 0.9);
+    sfx.cameraDown();
+    showToast('Camera destroyed — its watch zone is gone.', 1800);
+  }
+
+  function destroyCamerasUnderPlayer() {
+    if (!currentLevel || !player || !currentLevel.cameras) return;
+    if (player.cy !== GROUND_ROW) return;
+    for (const cam of currentLevel.cameras) {
+      if (!cam.destroyed && cam.col === player.cx) destroyCamera(cam);
+    }
+  }
+
   function updateCameras(dt) {
     if (!currentLevel || !currentLevel.cameras) return;
+    destroyCamerasUnderPlayer();
     for (const cam of currentLevel.cameras) {
+      if (cam.destroyed) {
+        cam.scanning = false;
+        continue;
+      }
       const scanning = cameraSeesPlayer(cam) && (state === 'playing' || state === 'fuse');
       cam.scanning = scanning;
       if (scanning) cam.progress = Math.min(1, cam.progress + dt / CAMERA_FILL_TIME);
@@ -4131,7 +4197,8 @@
     if (!active) return;
     let text;
     if (policeArrived) {
-      text = 'Police on site';
+      const seconds = Math.max(0, Math.ceil(policeWaveTimer));
+      text = `Police ${policeUnits.length} — next wave ${Math.floor(seconds / 60)}:${pad2(seconds % 60)}`;
     } else {
       const seconds = Math.max(0, Math.ceil(policeTimer));
       text = `Police called — ${Math.floor(seconds / 60)}:${pad2(seconds % 60)}`;
@@ -4142,34 +4209,132 @@
     }
   }
 
+  function makeCop(col, moveTimer) {
+    const x = clamp(Math.round(col), 0, COLS - 1);
+    currentLevel.dug[GROUND_ROW][x] = true;
+    invalidateTerrain(x, GROUND_ROW);
+    const cop = {
+      id: nextCopId++,
+      x,
+      y: GROUND_ROW,
+      moveTimer,
+      shootTimer: 0,
+      sightTime: 0,
+      sight: false,
+      shotsFired: 0,
+    };
+    policeUnits.push(cop);
+    return cop;
+  }
+
   function arrivePolice() {
     policeArrived = true;
     policeTimer = 0;
+    policeWave = 1;
+    policeWaveTimer = POLICE_WAVE_INTERVAL;
+    nextCopId = 0;
     const first = clamp(player.cx - 9, 0, COLS - 1);
     let second = clamp(player.cx - 13, 0, COLS - 1);
     if (second === first) second = clamp(first + 2, 0, COLS - 1);
-    policeUnits = [first, second].map((x, i) => {
-      currentLevel.dug[GROUND_ROW][x] = true;
-      invalidateTerrain(x, GROUND_ROW);
-      return {
-        id: i,
-        x,
-        y: GROUND_ROW,
-        moveTimer: 0.35 + i * 0.15,
-        shootTimer: 0,
-        sightTime: 0,
-        sight: false,
-        shotsFired: 0,
-      };
-    });
+    policeUnits = [];
+    makeCop(first, 0.35);
+    makeCop(second, 0.5);
     heli = {
-      x: cellPX(player.cx),
+      x: cellPX(player.cx) + HELI_OFFSET_X,
       y: 50,
       shotTimer: 1.0,
       shotsFired: 0,
+      gunAngle: HELI_GUN_REST_ANGLE,
     };
     sfx.police();
     showToast('Police on site — they are digging toward you!', 3000);
+  }
+
+  function copSpawnBlocked(col) {
+    if (col < 0 || col >= COLS) return true;
+    if (player && player.cx === col) return true;
+    if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
+    if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
+    if (currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed && cam.col === col)) return true;
+    if (currentLevel.tiles[GROUND_ROW][col] === 'rock') return true;
+    return false;
+  }
+
+  function chooseCopSpawnColumn(wave) {
+    if (!player) return 0;
+    const offset = 9 + Math.floor((wave - POLICE_CAR_FIRST_WAVE) / 2) * 4;
+    const side = wave % 2 === 0 ? 1 : -1;
+    const base = clamp(player.cx + side * offset, 0, COLS - 1);
+    for (let d = 0; d < 80; d++) {
+      const candidates = d === 0 ? [base] : [base + d, base - d];
+      for (const col of candidates) {
+        if (!copSpawnBlocked(col)) return col;
+      }
+    }
+    return clamp(base, 0, COLS - 1);
+  }
+
+  function carParkingBlocked(col, strict) {
+    if (col < 0 || col >= COLS) return true;
+    if (player && player.cx === col) return true;
+    if (col >= currentLevel.houseLeft - 1 && col <= currentLevel.houseRight + 1) return true;
+    if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
+    if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
+    if (currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed && cam.col === col)) return true;
+    if (strict) {
+      if (currentLevel.dug[GROUND_ROW][col]) return true;
+      if (currentLevel.tiles[GROUND_ROW][col] === 'rock') return true;
+      if (currentLevel.tiles[GROUND_ROW + 1][col] === 'rock') return true;
+    }
+    return false;
+  }
+
+  function chooseCarParkingColumn(wave) {
+    if (!player) return 0;
+    const tier = Math.floor((wave - POLICE_CAR_FIRST_WAVE) / 2);
+    const side = (wave - POLICE_CAR_FIRST_WAVE) % 2 === 0 ? -1 : 1;
+    const base = clamp(player.cx + side * (6 + tier * 4), 0, COLS - 1);
+    for (const strict of [true, false]) {
+      for (let d = 0; d < 40; d++) {
+        const candidates = d === 0 ? [base] : [base + d, base - d];
+        for (const col of candidates) {
+          if (carParkingBlocked(col, strict)) continue;
+          return col;
+        }
+      }
+    }
+    return base;
+  }
+
+  function spawnPoliceCar() {
+    const col = chooseCarParkingColumn(policeWave);
+    const targetX = cellPX(col);
+    const side = targetX < cellPX(player.cx) ? -1 : 1;
+    const car = {
+      id: nextCarId++,
+      x: targetX + side * CAR_APPROACH_DISTANCE,
+      y: SKY_H,
+      baseY: SKY_H,
+      targetX,
+      col,
+      arriving: true,
+      speed: CAR_DRIVE_SPEED,
+      vy: 0,
+      exploded: false,
+    };
+    policeCars.push(car);
+    return car;
+  }
+
+  function startPoliceWave() {
+    if (!policeArrived) return;
+    policeWave++;
+    policeWaveTimer = POLICE_WAVE_INTERVAL;
+    makeCop(chooseCopSpawnColumn(policeWave), 0.35 + (policeWave % 3) * 0.1);
+    const car = policeWave >= POLICE_CAR_FIRST_WAVE ? spawnPoliceCar() : null;
+    sfx.police();
+    const carText = car ? ' A police car is pulling up.' : '';
+    showToast(`Police wave ${policeWave} — ${policeUnits.length} officers.${carText}`, 2400);
   }
 
   function copAt(x, y, except) {
@@ -4271,6 +4436,13 @@
   }
 
   function updateCops(dt) {
+    if (policeStunTimer > 0) {
+      for (const cop of policeUnits) {
+        cop.sight = false;
+        cop.sightTime = 0;
+      }
+      return;
+    }
     for (const cop of policeUnits) {
       cop.shootTimer = Math.max(0, cop.shootTimer - dt);
       const sight = copHasSight(cop);
@@ -4291,21 +4463,97 @@
     }
   }
 
+  function heliGunAim(hover = 0) {
+    if (!heli || !player) {
+      return { angle: HELI_GUN_REST_ANGLE, pivotX: 0, pivotY: 0, muzzleX: 0, muzzleY: 0 };
+    }
+    const pivotX = heli.x + HELI_GUN_PIVOT_X;
+    const pivotY = heli.y + hover + HELI_GUN_PIVOT_Y;
+    let angle = HELI_GUN_REST_ANGLE;
+    if (player.cy <= GROUND_ROW) {
+      const pp = playerPixel();
+      const dx = pivotX - pp.x;
+      const dy = (pp.y - 4) - pivotY;
+      if (dx > 0.001) {
+        angle = clamp(Math.atan2(Math.max(0, dy), dx), HELI_GUN_MIN_ANGLE, HELI_GUN_MAX_ANGLE);
+      }
+    }
+    return {
+      angle,
+      pivotX,
+      pivotY,
+      muzzleX: pivotX - Math.cos(angle) * HELI_GUN_LENGTH,
+      muzzleY: pivotY + Math.sin(angle) * HELI_GUN_LENGTH,
+    };
+  }
+
   function updateHeli(dt) {
     if (!heli || !player) return;
-    const targetX = cellPX(player.cx);
+    const targetX = cellPX(player.cx) + HELI_OFFSET_X;
     heli.x += (targetX - heli.x) * (1 - Math.exp(-dt * HELI_FOLLOW_RATE));
+    const aim = heliGunAim(0);
+    heli.gunAngle = aim.angle;
     const surfaced = player.cy <= GROUND_ROW;
     if (surfaced) {
       heli.shotTimer -= dt;
       if (heli.shotTimer <= 0) {
         heli.shotTimer = HELI_SHOT_INTERVAL;
         heli.shotsFired++;
-        firePoliceShot(heli.x - 31, heli.y + 4);
+        firePoliceShot(aim.muzzleX, aim.muzzleY);
       }
     } else {
       heli.shotTimer = Math.max(heli.shotTimer, 0.9);
     }
+  }
+
+  function explodePoliceCar(car) {
+    if (car.exploded) return;
+    car.exploded = true;
+    const px = car.x;
+    const py = car.y - 10;
+    spawnExplosion(px, py, 0);
+    smokeBurst(px, py, 5);
+    sfx.carExplosion();
+    if (!reduceMotion) {
+      shake = Math.max(shake, 10);
+      flash = Math.max(flash, 0.16);
+    }
+    policeStunTimer = Math.max(policeStunTimer, POLICE_CAR_STUN_TIME);
+    addFloater('CAR DOWN!', px, py - 38, '#ffe08a', 15, 1.1);
+    showToast('Police car exploded — all officers stunned for 2 seconds!', 2300);
+  }
+
+  function updatePoliceCars(dt) {
+    if (!currentLevel || !policeCars.length) return;
+    for (const car of policeCars) {
+      if (car.exploded) continue;
+      if (car.arriving) {
+        const dx = car.targetX - car.x;
+        const step = car.speed * dt;
+        if (Math.abs(dx) <= step) {
+          car.x = car.targetX;
+          car.arriving = false;
+        } else {
+          car.x += Math.sign(dx) * step;
+        }
+        continue;
+      }
+      const supportRow = Math.floor((car.y + 0.0001) / TILE);
+      const supported = supportRow < ROWS && !currentLevel.dug[supportRow][car.col];
+      if (supported) {
+        car.vy = 0;
+        continue;
+      }
+      car.vy += CAR_FALL_ACCEL * dt;
+      car.y += car.vy * dt;
+      const landingRow = Math.floor((car.y + 0.0001) / TILE);
+      if (landingRow < ROWS && !currentLevel.dug[landingRow][car.col] && car.y >= landingRow * TILE) {
+        car.y = landingRow * TILE;
+        car.vy = 0;
+      }
+      if (car.y - car.baseY >= CAR_FALL_EXPLODE_DISTANCE) explodePoliceCar(car);
+    }
+    policeCars = policeCars.filter((car) => !car.exploded);
   }
 
   function updatePoliceShots(dt) {
@@ -4315,6 +4563,7 @@
 
   function updatePolice(dt) {
     if (policeHitCooldown > 0) policeHitCooldown = Math.max(0, policeHitCooldown - dt);
+    if (policeStunTimer > 0) policeStunTimer = Math.max(0, policeStunTimer - dt);
     if (!policeCalled) return;
     if (!policeArrived) {
       policeTimer = Math.max(0, policeTimer - dt);
@@ -4323,6 +4572,9 @@
         arrivePolice();
       }
     } else {
+      policeWaveTimer = Math.max(0, policeWaveTimer - dt);
+      if (policeWaveTimer <= 0) startPoliceWave();
+      updatePoliceCars(dt);
       updateCops(dt);
       updateHeli(dt);
     }
@@ -4342,6 +4594,7 @@
     ctx.strokeStyle = 'rgba(255, 225, 112, 0.27)';
     ctx.lineWidth = 1;
     for (const cam of currentLevel.cameras) {
+      if (cam.destroyed) continue;
       const leftCol = Math.max(0, cam.col - CAMERA_SCAN_RADIUS);
       const rightCol = Math.min(COLS - 1, cam.col + CAMERA_SCAN_RADIUS);
       for (let row = topRow; row <= bottomRow; row++) {
@@ -4367,6 +4620,33 @@
       const px = cellPX(cam.col);
       if (px < left || px > right) continue;
       const baseY = SKY_H + 2;
+
+      if (cam.destroyed) {
+        // Snapped post and cracked housing: the watch zone is gone.
+        ctx.save();
+        ctx.fillStyle = '#7a6d5d';
+        ctx.beginPath();
+        ctx.ellipse(px, baseY, 8, 2.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#4f463c';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(px, baseY);
+        ctx.lineTo(px + 7, baseY - 8);
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(px + 8, baseY - 10);
+        ctx.rotate(0.8);
+        fillRoundRect(ctx, -5, -4, 12, 8, 3, '#b9b1a4');
+        ctx.strokeStyle = '#3a3027';
+        ctx.lineWidth = 1.1;
+        roundRectPath(ctx, -5, -4, 12, 8, 3);
+        ctx.stroke();
+        ctx.restore();
+        ctx.restore();
+        continue;
+      }
 
       if (cam.scanning && (state === 'playing' || state === 'fuse')) {
         ctx.save();
@@ -4432,6 +4712,7 @@
     if (!heli || !player) return;
     const pp = playerPixel();
     const hover = Math.sin(t * 2.4) * 2.2;
+    const gun = heliGunAim(hover);
     ctx.save();
     ctx.translate(heli.x, heli.y + hover);
 
@@ -4526,20 +4807,24 @@
     ctx.lineTo(41 + tailBlade, -5 + tailBlade * 0.8);
     ctx.stroke();
 
-    // Nose cannon: a gun barrel on the front (the chopper faces left).
+    // Chin turret: a round mount and a barrel that rests 45 degrees down-left.
+    ctx.save();
+    ctx.translate(HELI_GUN_PIVOT_X, HELI_GUN_PIVOT_Y);
     ctx.fillStyle = '#18243a';
     ctx.beginPath();
-    ctx.arc(-19, 3.2, 4.2, 0, Math.PI * 2);
+    ctx.arc(0, 0, 4.4, 0, Math.PI * 2);
     ctx.fill();
-    fillRoundRect(ctx, -36, 0.7, 20, 4.8, 2.2, '#26344f');
+    ctx.rotate(-gun.angle);
+    fillRoundRect(ctx, -HELI_GUN_LENGTH, -2.4, HELI_GUN_LENGTH, 4.8, 2.2, '#26344f');
     ctx.strokeStyle = '#0d1524';
     ctx.lineWidth = 1.2;
-    roundRectPath(ctx, -36, 0.7, 20, 4.8, 2.2);
+    roundRectPath(ctx, -HELI_GUN_LENGTH, -2.4, HELI_GUN_LENGTH, 4.8, 2.2);
     ctx.stroke();
     ctx.fillStyle = '#0d1524';
-    ctx.fillRect(-38.5, -0.5, 3.6, 6.8);
+    ctx.fillRect(-HELI_GUN_LENGTH - 2.5, -3.5, 3.3, 7);
     ctx.fillStyle = 'rgba(207, 224, 255, 0.45)';
-    ctx.fillRect(-34, 1.1, 15, 0.9);
+    ctx.fillRect(-HELI_GUN_LENGTH + 3, -1.8, HELI_GUN_LENGTH - 6, 0.9);
+    ctx.restore();
 
     // Label.
     ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
@@ -4628,6 +4913,19 @@
     ctx.arc(0, -15.8 + bob, 1.15, 0, Math.PI * 2);
     ctx.fill();
 
+    // Dizzy stars while a car blast has the officers stunned.
+    if (policeStunTimer > 0) {
+      ctx.save();
+      ctx.fillStyle = '#ffe36e';
+      for (let i = 0; i < 3; i++) {
+        const a = t * 6 + cop.id + i * (Math.PI * 2 / 3);
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 8, -26 + Math.sin(a) * 3, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // Service pistol when aiming.
     if (cop.sight) {
       ctx.strokeStyle = '#172033';
@@ -4647,9 +4945,89 @@
     ctx.restore();
   }
 
+  function drawPoliceCar(car, t) {
+    if (!car || car.exploded) return;
+    if (car.x < camX - 80 || car.x > camX + VIEW_W + 80) return;
+    const blink = Math.floor(t * 7) % 2;
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(0, 1.5, 30, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const body = ctx.createLinearGradient(0, -22, 0, -4);
+    body.addColorStop(0, '#4b7ee0');
+    body.addColorStop(1, '#1f418f');
+    fillRoundRect(ctx, -28, -21, 56, 17, 6, body);
+    ctx.strokeStyle = '#12203d';
+    ctx.lineWidth = 1.5;
+    roundRectPath(ctx, -28, -21, 56, 17, 6);
+    ctx.stroke();
+    ctx.fillStyle = '#f2f5fc';
+    ctx.fillRect(-26, -13.5, 52, 3.2);
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.arc(-25, -6.5, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(25, -6.5, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    fillRoundRect(ctx, -15, -31, 30, 13, 5, '#355ba8');
+    ctx.strokeStyle = '#12203d';
+    ctx.lineWidth = 1.3;
+    roundRectPath(ctx, -15, -31, 30, 13, 5);
+    ctx.stroke();
+    ctx.fillStyle = '#9dcfff';
+    ctx.beginPath();
+    ctx.moveTo(-12, -20);
+    ctx.lineTo(-9, -28);
+    ctx.lineTo(-2, -28);
+    ctx.lineTo(-2, -20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(3, -20);
+    ctx.lineTo(3, -28);
+    ctx.lineTo(9, -28);
+    ctx.lineTo(12, -20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(15, 26, 48, 0.85)';
+    ctx.fillRect(-9, -20, 17, 2.4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.font = `800 6px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('POLICE', 0, -9.5);
+
+    // Siren bar.
+    ctx.fillStyle = '#172033';
+    ctx.fillRect(-10, -35.5, 20, 3.4);
+    ctx.fillStyle = blink === 0 ? '#ff5544' : '#7c1d17';
+    ctx.fillRect(-9, -35, 9, 2.4);
+    ctx.fillStyle = blink === 0 ? '#1d3c8f' : '#6cc2ff';
+    ctx.fillRect(0, -35, 9, 2.4);
+
+    // Wheels.
+    for (const wx of [-17, 17]) {
+      ctx.fillStyle = '#0d1422';
+      ctx.beginPath();
+      ctx.arc(wx, -5, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4b566b';
+      ctx.beginPath();
+      ctx.arc(wx, -5, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function drawPolice(t) {
     if (!policeCalled) return;
     if (heli) drawHelicopter(t);
+    for (const car of policeCars) drawPoliceCar(car, t);
 
     if (!policeArrived) return;
 
@@ -4776,6 +5154,15 @@
     return true;
   }
 
+  function debugDig(x, y) {
+    if (!currentLevel || !isUnderground(x, y) || currentLevel.tiles[y][x] === 'rock') return false;
+    if (!currentLevel.dug[y][x]) {
+      currentLevel.dug[y][x] = true;
+      invalidateTerrain(x, y);
+    }
+    return true;
+  }
+
   function createDebugApi() {
     return {
       snapshot() {
@@ -4810,14 +5197,27 @@
           pieceCount: housePieces.length,
           camera: { x: camX, y: camY, zoom: ZOOM, viewW: VIEW_W, viewH: VIEW_H },
           cameras: currentLevel && currentLevel.cameras
-            ? currentLevel.cameras.map((cam) => ({ col: cam.col, progress: cam.progress, scanning: cam.scanning }))
+            ? currentLevel.cameras.map((cam) => ({ col: cam.col, progress: cam.progress, scanning: cam.scanning, destroyed: cam.destroyed }))
             : [],
           police: {
             called: policeCalled,
             timer: policeTimer,
             arrived: policeArrived,
+            wave: policeWave,
+            waveTimer: policeWaveTimer,
+            stunTimer: policeStunTimer,
             cops: policeUnits.map((cop) => ({ x: cop.x, y: cop.y, sight: cop.sight, shots: cop.shotsFired })),
-            heli: heli ? { x: heli.x, shots: heli.shotsFired } : null,
+            cars: policeCars.map((car) => ({
+              id: car.id,
+              x: car.x,
+              y: car.y,
+              targetX: car.targetX,
+              col: car.col,
+              arriving: car.arriving,
+              vy: car.vy,
+              fall: car.y - car.baseY,
+            })),
+            heli: heli ? { x: heli.x, shots: heli.shotsFired, gunAngleDeg: heli.gunAngle * 180 / Math.PI } : null,
             hitCooldown: policeHitCooldown,
           },
         };
@@ -4839,6 +5239,12 @@
       },
       setPoliceTimer(seconds) {
         if (policeCalled && !policeArrived && Number.isFinite(Number(seconds))) policeTimer = Math.max(0, Number(seconds));
+      },
+      setPoliceWaveTimer(seconds) {
+        if (policeArrived && Number.isFinite(Number(seconds))) policeWaveTimer = Math.max(0, Number(seconds));
+      },
+      dig(x, y) {
+        return debugDig(x, y);
       },
       pause() {
         pauseGame();
