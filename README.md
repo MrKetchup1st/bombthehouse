@@ -12,7 +12,7 @@ A free, fast 2D browser game about one very determined demolition worker and a n
 
 You are a demolition worker with a hard hat, a hi-vis vest, and a permit. Each house has a single **weak spot** hidden in the dirt beneath it. Dig a tunnel under the house, plant a charge on the glowing target, then get out of the red blast zone before the fuse reaches zero.
 
-The charge lights the fuse. If you make it clear, the house comes down and you earn a clean-getaway bonus. If you are still inside the blast zone when it goes off, the house still falls — but you lose a nerve and the bonus. There is no level-wide timer: the only countdown is the 5.5-second fuse after the charge is planted.
+The charge lights the fuse. If you make it clear, the house comes down and you earn a clean-getaway bonus. If you are still inside the blast zone when it goes off, the house still falls — but you lose a nerve and the bonus. There is no level-wide timer: the only countdowns are the 5.5-second fuse after the charge is planted and, from level 2, the one-minute police response if a camera catches you.
 
 No installs. No accounts. No external libraries. Just a digger with a plan.
 
@@ -22,7 +22,10 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 - **A 1,000-block-wide neighborhood** — the house waits at the far right end, nearly 1,000 blocks from the far-left entrance. The menu frames the house; the play camera chases the worker across the whole crossing.
 - **A HOUSE pointer** at the edge of the screen whenever the house is off-camera — it counts down the blocks remaining — plus a right-pointing arrow on the entrance sign.
 - **Original digging pace** — digging a new block takes 0.135 seconds and retracing old tunnel takes 0.09 seconds, the same timings the game launched with.
-- **No level timer** — tunnel at your own pace; the only clock is the 5.5-second fuse after you plant the charge.
+- **No level timer** — tunnel at your own pace; the only countdowns are the 5.5-second fuse and the one-minute police ETA.
+- **Surface cameras from level 2** — they scan the top six underground rows within eight blocks of their post. A bar above each camera fills in 2 seconds and drains over 10 seconds; a full bar calls the police.
+- **Police response** — one minute after a camera calls, two officers arrive at the surface near you and tunnel toward you, digging through dirt and rock. They fire on a clear straight line within nine blocks, and each hit costs a nerve.
+- **Police helicopter** — arrives with the officers, follows you overhead, and fires while you are on the surface row.
 - **An animated demolition worker** — hard hat, hi-vis vest, and shovel — drawn entirely at runtime.
 - **Dig anywhere** through grid-based soil with instant, tactile feedback.
 - **Eight house designs**, then Mark II, III… with wider layouts and more rock.
@@ -49,6 +52,19 @@ A few things worth knowing:
 - **You can keep digging during the fuse**, though retracing a tunnel you already dug is faster.
 - **Loot is worth a detour.** Gold is worth 50 points; gems are worth 150 points.
 - **A singed getaway** costs a nerve and the clear bonus, but the house still comes down. Surviving a house restores nerves to three for the next one.
+
+### Cameras and police
+
+Starting on level 2, cameras are bolted to the surface every 100 blocks. They scan the top six underground rows, eight blocks either side of the camera.
+
+- A camera's bar fills after 2 seconds of scanning you. If you leave its scan, the bar drains over about 10 seconds.
+- When the bar fills, the camera calls the police. A blue chip shows the one-minute response countdown.
+- When that minute runs out, two officers arrive at the surface near your current position and dig toward you through soil and rock. They shoot when you share a row or column within nine blocks with a clear tunnel between you.
+- Every police hit costs one nerve, with a short grace period after each hit. If your nerves reach zero, the run ends.
+- A police helicopter arrives with the officers. It follows you horizontally and fires while you are on the surface row; staying deeper than the top row keeps it from firing.
+- Finishing the house before the minute is up still clears the level. Cameras and the police response reset for the next house.
+
+![An officer arriving as the police helicopter follows overhead](assets/police.png)
 
 ### Scoring
 
@@ -92,11 +108,13 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 - **Camera:** The 1,000×18-tile world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. The house sits at the far right end, with six blocks of open ground beyond it. The title screen frames the house; during play the camera chases the worker. At detonation it cuts to the house for the collapse, and it stays there behind the level-clear overlay.
 - **Sky and scenery:** Stars, clouds, hills, and trees are generated for the visible span, so the same handful of drawing calls work at the entrance, at the house, or anywhere in between.
 - **Long-haul pacing:** Digging takes 0.135 seconds and walking through old tunnel 0.09 seconds per block — the original launch pace, about 7.4 new blocks a second. There is no level-wide time limit.
+- **Surveillance:** Level 2+ levels place cameras on the surface every 100 blocks. Each camera scans rows 3–8 (the top six underground rows) within eight blocks to either side. Its bar advances at 1/2 per second while scanning and drains at 1/10 per second otherwise. A full bar starts a 60-second police timer.
+- **Police:** When the timer expires, two officers spawn on the surface near the player and tunnel one cell at a time toward the player's current row and column, preferring the larger gap and avoiding each other. They shoot only when aligned on a row or column with a clear tunnel between them and within nine blocks. The helicopter tracks the player's column and fires while the player is on the top row. Each hit removes a nerve with a short grace period.
 - **Wide-map balance:** The rock budget scales with the 1,000-column world, and the finished rock layout is checked with a breadth-first search once per layout attempt so the weak spot stays reachable.
 - **Houses:** Each house is pre-rendered to its own small offscreen layer covering just the house. On detonation that layer is sliced into source rectangles that become physics-driven debris.
 - **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. The single weak spot sits centered under the house. The rock layout is validated with a breadth-first search so the weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.
-- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, fuse escapes, unsafe blasts, game over, timer-free play, and 12-level progression.
+- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, fuse escapes, unsafe blasts, timer-free play, camera scanning and call timers, police tunneling and line-of-sight fire, helicopter surface fire, game over, and 12-level progression.
 
 ### Project layout
 
@@ -109,6 +127,7 @@ bombthehouse/
 ├── assets/
 │   ├── screenshot.png  # README hero — fuse moment
 │   ├── explosion.png   # README shot of the house coming down
+│   ├── police.png      # README shot of the cameras and police response
 │   └── og-image.png    # 1200×630 social preview card
 ├── .nojekyll           # Serve the site as-is on GitHub Pages
 ├── LICENSE             # MIT

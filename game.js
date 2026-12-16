@@ -39,6 +39,23 @@
   const WALK_TIME = 0.09;
   const DIG_TIME = 0.135;
   const EXPLOSION_DELAY = 2.35;
+  // Level 2+ surveillance. Cameras scan the top six underground rows within
+  // eight blocks of their post; a full bar calls the police after one minute.
+  const CAMERA_FIRST_COL = 50;
+  const CAMERA_SPACING = 100;
+  const CAMERA_SCAN_RADIUS = 8;
+  const CAMERA_SCAN_DEPTH = 6;
+  const CAMERA_FILL_TIME = 2;
+  const CAMERA_DECAY_TIME = 10;
+  const CAMERA_HOUSE_CLEARANCE = 12;
+  const POLICE_DELAY = 60;
+  const COP_SIGHT_RANGE = 9;
+  const COP_DIG_TIME = 0.11;
+  const COP_WALK_TIME = 0.08;
+  const COP_SHOT_DELAY = 0.55;
+  const COP_SHOT_INTERVAL = 1.5;
+  const HELI_SHOT_INTERVAL = 1.6;
+  const POLICE_HIT_COOLDOWN = 0.85;
   // Terrain is rendered lazily in small chunks instead of one 40,000px canvas.
   const CHUNK_COLS = 8;
   const CHUNK_ROWS = 8;
@@ -166,12 +183,16 @@
 
   const TIPS = [
     'Rock cannot be dug. If a tunnel dead-ends, try a different angle.',
+    'Cameras scan the top rows. Tunnel deeper to stay unseen.',
     'Gold adds 50 points. Gems add 150 points and are always worth the detour.',
     'The fuse only starts once the charge is planted. Leave yourself a clear way out.',
     'You can keep digging during the fuse, but a tunnel you already dug is faster to run through.',
     'Any tile outside the red blast zones is safe when the fuse hits zero.',
     'Bombs are planted on the weak spot only. Stand right on the glowing target to plant one.',
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
+    'A full camera bar calls the cops; they arrive in one minute.',
+    'Cops shoot on sight. Each hit costs one nerve.',
+    'The police helicopter only fires while you are at the surface.',
   ];
 
   // -------------------------------------------------------------------------
@@ -431,6 +452,18 @@
       fail() {
         [330, 262, 196].forEach((f, i) => tone(f, 0.23, { type: 'sawtooth', vol: 0.075, when: i * 0.14, slideTo: f * 0.75 }));
       },
+      police() {
+        tone(520, 0.3, { type: 'sawtooth', vol: 0.075, slideTo: 760 });
+        tone(760, 0.32, { type: 'sawtooth', vol: 0.075, slideTo: 520, when: 0.32 });
+      },
+      gunshot() {
+        noise(0.09, { vol: 0.2, freq: 1500, freqTo: 280 });
+        tone(90, 0.1, { type: 'square', vol: 0.11, slideTo: 48 });
+      },
+      hurt() {
+        tone(170, 0.13, { type: 'sawtooth', vol: 0.14, slideTo: 85 });
+        noise(0.09, { vol: 0.09, freq: 600, freqTo: 180 });
+      },
     };
   })();
 
@@ -597,6 +630,15 @@
 
     const targetLookup = new Map(targets.map((t) => [cellKey(t.x, t.y), t.index]));
 
+    // Cameras sit on the surface from level 2 onward, well clear of the house.
+    const cameras = [];
+    if (number > 1) {
+      for (let col = CAMERA_FIRST_COL; col < COLS - 30; col += CAMERA_SPACING) {
+        if (col >= houseLeft - CAMERA_HOUSE_CLEARANCE) continue;
+        cameras.push({ col, progress: 0, scanning: false });
+      }
+    }
+
     const level = {
       number,
       name,
@@ -616,6 +658,7 @@
       dug,
       items,
       itemCoords,
+      cameras,
       rng,
       seed,
       houseDestroyed: false,
@@ -2904,10 +2947,12 @@
     drawTerrainChunks();
     drawSurfaceDecor(t);
     drawHouse(t);
+    drawCameras(t);
     drawTargets(t);
     drawDangerZone(t);
     drawItems(t);
     drawDigger(t);
+    drawPolice(t);
     drawBombs(t);
     drawParticles();
     drawFloaters();
@@ -3000,6 +3045,13 @@
   let levelStartScore = 0;
   let plantedCount = 0;
   let fuseTimer = 0;
+  let policeCalled = false;
+  let policeTimer = 0;
+  let policeArrived = false;
+  let policeUnits = [];
+  let heli = null;
+  let policeShots = [];
+  let policeHitCooldown = 0;
   let fuseSafe = false;
   let fuseBeepTimer = 0;
   let explosionTimer = 0;
@@ -3030,6 +3082,7 @@
       'game', 'gameFrame', 'overlay', 'overlayCard', 'toast', 'soundBtn', 'soundLabel',
       'pauseBtn', 'pauseLabel', 'hudLevel', 'hudHearts',
       'hudCharges', 'hudPips', 'hudScore', 'hudBest', 'fuseBanner', 'fuseBannerText',
+      'policeBanner', 'policeBannerText',
       'touchBomb', 'orderNo', 'houseName', 'houseDesc', 'targetProgressText', 'targetPips',
       'targetHelp', 'sideLoot', 'sideLevel', 'tipText',
     ];
@@ -3303,10 +3356,19 @@
     particles = [];
     floaters = [];
     housePieces = [];
+    policeCalled = false;
+    policeTimer = 0;
+    policeArrived = false;
+    policeUnits = [];
+    heli = null;
+    policeShots = [];
+    policeHitCooldown = 0;
     shake = 0;
     flash = 0;
     dom.fuseBanner.hidden = true;
     dom.fuseBanner.classList.remove('is-safe');
+    dom.policeBanner.hidden = true;
+    delete dom.policeBanner.dataset.text;
     dom.toast.classList.remove('is-visible');
     window.clearTimeout(toastTimer);
     clearTerrainCache();
@@ -3368,7 +3430,11 @@
     syncTouchControls();
     focusFrame();
     snapCamera();
-    showToast(`House ${pad2(nextNumber)} — head right and dig toward the house.`, 2600);
+    if (currentLevel.cameras && currentLevel.cameras.length) {
+      showToast(`House ${pad2(nextNumber)} — head right and stay deep to evade the cameras.`, 3000);
+    } else {
+      showToast(`House ${pad2(nextNumber)} — head right and dig toward the house.`, 2600);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -3441,12 +3507,19 @@
 
   function openGameOverOverlay(reason) {
     const blast = reason === 'blast';
+    const police = reason === 'police';
     const lead = blast
       ? 'The house came down, but you were still in the blast zone with no nerves left. The neighborhood is quieter. Your crew is not.'
-      : reason === 'restart'
-        ? 'You spent your last nerve restarting the dig. The crew is packing up.'
-        : 'Three busts and the crew is packing up. The houses live to see another day.';
-    const titleHtml = blast ? 'Boom.<span class="title-line">Game over.</span>' : 'Game over.';
+      : police
+        ? 'The police caught up with you before the house came down. You are out of nerves, and the crew is packing up.'
+        : reason === 'restart'
+          ? 'You spent your last nerve restarting the dig. The crew is packing up.'
+          : 'Three busts and the crew is packing up. The houses live to see another day.';
+    const titleHtml = blast
+      ? 'Boom.<span class="title-line">Game over.</span>'
+      : police
+        ? 'Busted.<span class="title-line">Game over.</span>'
+        : 'Game over.';
     const html = `
       <p class="overlay-kicker overlay-kicker--danger">Out of nerves</p>
       <h2 class="overlay-title overlay-title--sm" id="overlayTitle">${titleHtml}</h2>
@@ -3949,6 +4022,551 @@
   }
 
   // -------------------------------------------------------------------------
+  // Surveillance cameras and police response
+  // -------------------------------------------------------------------------
+
+  function cameraSeesPlayer(cam) {
+    if (!player) return false;
+    if (player.cy < GROUND_ROW || player.cy >= GROUND_ROW + CAMERA_SCAN_DEPTH) return false;
+    return Math.abs(player.cx - cam.col) <= CAMERA_SCAN_RADIUS;
+  }
+
+  function updateCameras(dt) {
+    if (!currentLevel || !currentLevel.cameras) return;
+    for (const cam of currentLevel.cameras) {
+      const scanning = cameraSeesPlayer(cam) && (state === 'playing' || state === 'fuse');
+      cam.scanning = scanning;
+      if (scanning) cam.progress = Math.min(1, cam.progress + dt / CAMERA_FILL_TIME);
+      else cam.progress = Math.max(0, cam.progress - dt / CAMERA_DECAY_TIME);
+      if (cam.progress >= 1 && !policeCalled) callPolice(cam);
+    }
+  }
+
+  function callPolice(cam) {
+    if (policeCalled) return;
+    policeCalled = true;
+    policeTimer = POLICE_DELAY;
+    cam.progress = 1;
+    sfx.police();
+    showToast('Camera tripped — police are on the way. You have one minute.', 3200);
+    updatePoliceHud();
+  }
+
+  function updatePoliceHud() {
+    if (!dom.policeBanner) return;
+    const active = policeCalled && (state === 'playing' || (state === 'fuse' && dom.fuseBanner.hidden));
+    dom.policeBanner.hidden = !active;
+    if (!active) return;
+    let text;
+    if (policeArrived) {
+      text = 'Police on site';
+    } else {
+      const seconds = Math.max(0, Math.ceil(policeTimer));
+      text = `Police called — ${Math.floor(seconds / 60)}:${pad2(seconds % 60)}`;
+    }
+    if (dom.policeBanner.dataset.text !== text) {
+      dom.policeBanner.dataset.text = text;
+      setText(dom.policeBannerText, text);
+    }
+  }
+
+  function arrivePolice() {
+    policeArrived = true;
+    policeTimer = 0;
+    const first = clamp(player.cx - 9, 0, COLS - 1);
+    let second = clamp(player.cx - 13, 0, COLS - 1);
+    if (second === first) second = clamp(first + 2, 0, COLS - 1);
+    policeUnits = [first, second].map((x, i) => {
+      currentLevel.dug[GROUND_ROW][x] = true;
+      invalidateTerrain(x, GROUND_ROW);
+      return {
+        id: i,
+        x,
+        y: GROUND_ROW,
+        moveTimer: 0.35 + i * 0.15,
+        shootTimer: 0,
+        sightTime: 0,
+        sight: false,
+        shotsFired: 0,
+      };
+    });
+    heli = {
+      x: cellPX(player.cx),
+      y: 50,
+      shotTimer: 1.0,
+      shotsFired: 0,
+    };
+    sfx.police();
+    showToast('Police on site — they are digging toward you!', 3000);
+  }
+
+  function copAt(x, y, except) {
+    return policeUnits.some((other) => other !== except && other.x === x && other.y === y);
+  }
+
+  function copStep(cop) {
+    if (!player) return false;
+    const dx = player.cx - cop.x;
+    const dy = player.cy - cop.y;
+    if (dx === 0 && dy === 0) return false;
+    const horizontal = dx !== 0 ? [cop.x + Math.sign(dx), cop.y] : null;
+    const vertical = dy !== 0 ? [cop.x, cop.y + Math.sign(dy)] : null;
+    const ordered = Math.abs(dx) >= Math.abs(dy)
+      ? [horizontal, vertical]
+      : [vertical, horizontal];
+    let next = null;
+    for (const option of ordered) {
+      if (!option) continue;
+      const [nx, ny] = option;
+      if (!isUnderground(nx, ny)) continue;
+      if (nx === player.cx && ny === player.cy) continue;
+      if (copAt(nx, ny, cop)) continue;
+      next = option;
+      break;
+    }
+    if (!next) return false;
+    const [nx, ny] = next;
+    const wasDug = currentLevel.dug[ny][nx];
+    if (!wasDug) {
+      currentLevel.dug[ny][nx] = true;
+      if (currentLevel.tiles[ny][nx] === 'rock') currentLevel.tiles[ny][nx] = 'dirt';
+      invalidateTerrain(nx, ny);
+    }
+    cop.x = nx;
+    cop.y = ny;
+    cop.moveTimer = wasDug ? COP_WALK_TIME : COP_DIG_TIME;
+    return true;
+  }
+
+  function copHasSight(cop) {
+    if (!player) return false;
+    const dx = player.cx - cop.x;
+    const dy = player.cy - cop.y;
+    if (dx !== 0 && dy !== 0) return false;
+    const dist = Math.abs(dx) + Math.abs(dy);
+    if (dist < 1 || dist > COP_SIGHT_RANGE) return false;
+    const stepX = Math.sign(dx);
+    const stepY = Math.sign(dy);
+    for (let i = 1; i < dist; i++) {
+      if (!currentLevel.dug[cop.y + stepY * i][cop.x + stepX * i]) return false;
+    }
+    return true;
+  }
+
+  function spawnPoliceShot(originX, originY) {
+    if (!player) return;
+    const pp = playerPixel();
+    policeShots.push({
+      x1: originX,
+      y1: originY,
+      x2: pp.x,
+      y2: pp.y - 4,
+      life: 0.16,
+      maxLife: 0.16,
+    });
+  }
+
+  function firePoliceShot(originX, originY) {
+    spawnPoliceShot(originX, originY);
+    sfx.gunshot();
+    policeHit();
+  }
+
+  function policeHit() {
+    if (!currentLevel || (state !== 'playing' && state !== 'fuse')) return;
+    if (policeHitCooldown > 0) return;
+    policeHitCooldown = POLICE_HIT_COOLDOWN;
+    hearts = Math.max(0, hearts - 1);
+    const pp = playerPixel();
+    addFloater('SHOT!  −1 nerve', pp.x, pp.y - 36, '#b9d8ff', 16, 1.0);
+    if (!reduceMotion) shake = Math.max(shake, 7);
+    sfx.hurt();
+    updateHUD();
+    updateSidePanel();
+    if (hearts <= 0) {
+      state = 'gameover';
+      clearInputs();
+      dom.fuseBanner.hidden = true;
+      dom.fuseBanner.classList.remove('is-safe');
+      commitBest();
+      updateHUD();
+      updateSidePanel();
+      refreshStanding();
+      syncTouchControls();
+      sfx.fail();
+      openGameOverOverlay('police');
+    }
+  }
+
+  function updateCops(dt) {
+    for (const cop of policeUnits) {
+      cop.shootTimer = Math.max(0, cop.shootTimer - dt);
+      const sight = copHasSight(cop);
+      cop.sight = sight;
+      if (sight) {
+        cop.sightTime += dt;
+        cop.moveTimer = Math.max(cop.moveTimer, 0.05);
+        if (cop.sightTime >= COP_SHOT_DELAY && cop.shootTimer <= 0) {
+          cop.shootTimer = COP_SHOT_INTERVAL;
+          cop.shotsFired++;
+          firePoliceShot(cellPX(cop.x), cellPX(cop.y) - 4);
+        }
+      } else {
+        cop.sightTime = 0;
+        cop.moveTimer -= dt;
+        if (cop.moveTimer <= 0 && !copStep(cop)) cop.moveTimer = 0.2;
+      }
+    }
+  }
+
+  function updateHeli(dt) {
+    if (!heli || !player) return;
+    const targetX = cellPX(player.cx);
+    heli.x += (targetX - heli.x) * (1 - Math.exp(-dt * 2.4));
+    const surfaced = player.cy <= GROUND_ROW;
+    if (surfaced) {
+      heli.shotTimer -= dt;
+      if (heli.shotTimer <= 0) {
+        heli.shotTimer = HELI_SHOT_INTERVAL;
+        heli.shotsFired++;
+        firePoliceShot(heli.x, heli.y + 10);
+      }
+    } else {
+      heli.shotTimer = Math.max(heli.shotTimer, 0.9);
+    }
+  }
+
+  function updatePoliceShots(dt) {
+    for (const shot of policeShots) shot.life -= dt;
+    policeShots = policeShots.filter((shot) => shot.life > 0);
+  }
+
+  function updatePolice(dt) {
+    if (policeHitCooldown > 0) policeHitCooldown = Math.max(0, policeHitCooldown - dt);
+    if (!policeCalled) return;
+    if (!policeArrived) {
+      policeTimer = Math.max(0, policeTimer - dt);
+      if (policeTimer <= 0) {
+        policeTimer = 0;
+        arrivePolice();
+      }
+    } else {
+      updateCops(dt);
+      updateHeli(dt);
+    }
+    updatePoliceShots(dt);
+  }
+
+  function drawCameras(t) {
+    if (!currentLevel || !currentLevel.cameras) return;
+    const left = camX - 60;
+    const right = camX + VIEW_W + 60;
+    const pp = playerPixel();
+    for (const cam of currentLevel.cameras) {
+      const px = cellPX(cam.col);
+      if (px < left || px > right) continue;
+      const baseY = SKY_H + 2;
+
+      if (cam.scanning && (state === 'playing' || state === 'fuse')) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 152, 74, 0.3)';
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(px, baseY - 21);
+        ctx.lineTo(pp.x, pp.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      // Post and base plate.
+      ctx.fillStyle = '#4f463c';
+      ctx.fillRect(px - 2.5, baseY - 15, 5, 15);
+      ctx.fillStyle = '#7a6d5d';
+      ctx.beginPath();
+      ctx.ellipse(px, baseY, 8, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Camera housing and lens.
+      fillRoundRect(ctx, px - 9, baseY - 29, 18, 12, 4, '#d9d1c4');
+      ctx.strokeStyle = '#3a3027';
+      ctx.lineWidth = 1.2;
+      roundRectPath(ctx, px - 9, baseY - 29, 18, 12, 4);
+      ctx.stroke();
+      ctx.fillStyle = '#3a3027';
+      ctx.fillRect(px - 4, baseY - 19, 8, 3);
+      ctx.fillStyle = cam.scanning ? '#ff9a5b' : '#f0b060';
+      ctx.beginPath();
+      ctx.arc(px, baseY - 16, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = cam.scanning ? '#fff4d8' : 'rgba(255, 244, 216, 0.45)';
+      ctx.beginPath();
+      ctx.arc(px, baseY - 16, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Detection bar above the camera.
+      const barW = 36;
+      const barH = 5;
+      const bx = px - barW / 2;
+      const by = baseY - 46;
+      fillRoundRect(ctx, bx - 1, by - 1, barW + 2, barH + 2, 4, 'rgba(15, 10, 7, 0.78)');
+      fillRoundRect(ctx, bx, by, barW, barH, 2.5, 'rgba(255, 255, 255, 0.14)');
+      if (cam.progress > 0) {
+        fillRoundRect(ctx, bx, by, barW * Math.min(1, cam.progress), barH, 2.5, cam.progress >= 1 || policeCalled ? '#ff5a3d' : '#ffb347');
+      }
+      // Alert blink on a full bar.
+      if (cam.progress >= 1) {
+        ctx.globalAlpha = 0.45 + 0.45 * Math.sin(t * 9);
+        ctx.fillStyle = '#ffd9b8';
+        ctx.beginPath();
+        ctx.arc(px, by - 6, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawHelicopter(t) {
+    if (!heli || !player) return;
+    const pp = playerPixel();
+    const hover = Math.sin(t * 2.4) * 2.2;
+    ctx.save();
+    ctx.translate(heli.x, heli.y + hover);
+
+    // Searchlight wash on the top row while the player is surfaced.
+    if (player.cy <= GROUND_ROW) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const beam = ctx.createLinearGradient(0, 10, 0, pp.y);
+      beam.addColorStop(0, 'rgba(255, 238, 176, 0.16)');
+      beam.addColorStop(1, 'rgba(255, 238, 176, 0.015)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(5, 10);
+      ctx.lineTo(pp.x - heli.x + 26, pp.y);
+      ctx.lineTo(pp.x - heli.x - 12, pp.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Tail boom and fin.
+    ctx.strokeStyle = '#222c42';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(17, 0);
+    ctx.lineTo(41, -4);
+    ctx.stroke();
+    ctx.fillStyle = '#222c42';
+    ctx.beginPath();
+    ctx.moveTo(39, -4);
+    ctx.lineTo(45, -16);
+    ctx.lineTo(34, -7);
+    ctx.closePath();
+    ctx.fill();
+
+    // Skids.
+    ctx.strokeStyle = '#172033';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-15, 13);
+    ctx.lineTo(14, 13);
+    ctx.moveTo(-8, 8);
+    ctx.lineTo(-8, 13);
+    ctx.moveTo(9, 8);
+    ctx.lineTo(9, 13);
+    ctx.stroke();
+
+    // Body.
+    fillRoundRect(ctx, -19, -10, 36, 19, 10, '#3b4c6e');
+    ctx.strokeStyle = '#141d31';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, -19, -10, 36, 19, 10);
+    ctx.stroke();
+    ctx.fillStyle = '#f2f5fc';
+    ctx.fillRect(-15, 2, 28, 3.6);
+    ctx.fillStyle = '#263f76';
+    ctx.fillRect(-15, 5.6, 28, 1.8);
+    // Cockpit glass.
+    ctx.fillStyle = '#9dcfff';
+    ctx.beginPath();
+    ctx.moveTo(9, -6);
+    ctx.lineTo(17, -3);
+    ctx.lineTo(15, 2);
+    ctx.lineTo(6, 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20, 30, 50, 0.7)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // Top mast and spinning blades.
+    ctx.fillStyle = '#1b263c';
+    ctx.fillRect(-2.5, -16, 5, 7);
+    const blade = Math.cos(t * 24) * 23;
+    ctx.strokeStyle = 'rgba(228, 238, 255, 0.7)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-blade, -17);
+    ctx.lineTo(blade, -17);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(228, 238, 255, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, -17, 23, 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tail rotor.
+    const tailBlade = Math.sin(t * 21) * 5.5;
+    ctx.strokeStyle = 'rgba(228, 238, 255, 0.5)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(41, -5);
+    ctx.lineTo(41 + tailBlade, -5 + tailBlade * 0.8);
+    ctx.stroke();
+
+    // Label.
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.font = `800 6px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('POLICE', -3, -3);
+    ctx.restore();
+  }
+
+  function drawCop(cop, t) {
+    const px = cellPX(cop.x);
+    const py = cellPX(cop.y) + 4;
+    const face = player && player.cx < cop.x ? -1 : 1;
+    const bob = Math.sin(t * 3 + cop.id * 1.7) * 0.5;
+    ctx.save();
+    ctx.translate(px, py);
+
+    // Shadow.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 11.5, 11, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Legs and boots.
+    ctx.fillStyle = '#18243b';
+    ctx.fillRect(-5.4, 3, 4.3, 8.3);
+    ctx.fillRect(1.1, 3, 4.3, 8.3);
+    ctx.fillStyle = '#0d1422';
+    ctx.fillRect(-6.4, 10.4, 5.8, 2.6);
+    ctx.fillRect(0.6, 10.4, 5.8, 2.6);
+
+    // Torso.
+    const torso = ctx.createLinearGradient(-8, -7, 8, 6);
+    torso.addColorStop(0, '#3c63b7');
+    torso.addColorStop(1, '#203f87');
+    fillRoundRect(ctx, -7.6, -7.2 + bob, 15.2, 11, 4, torso);
+    ctx.strokeStyle = '#0f1a32';
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, -7.6, -7.2 + bob, 15.2, 11, 4);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.fillRect(-7.6, -7.2 + bob, 15.2, 1.3);
+    ctx.fillStyle = '#0f1a32';
+    ctx.fillRect(-7.6, 1.4 + bob, 15.2, 2.1);
+    ctx.fillStyle = '#ffd36a';
+    ctx.beginPath();
+    ctx.arc(-3.3, -3.4 + bob, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Head and face.
+    ctx.fillStyle = '#e5b18b';
+    ctx.strokeStyle = '#2e1c12';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(0, -11.4 + bob, 5.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2b1a11';
+    ctx.beginPath();
+    ctx.arc(-2, -11.2 + bob, 0.75, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(2, -11.2 + bob, 0.75, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cap.
+    ctx.fillStyle = '#15294e';
+    fillRoundRect(ctx, -6.3, -18.6 + bob, 12.6, 5.2, 2.2, '#15294e');
+    ctx.beginPath();
+    if (face > 0) {
+      ctx.moveTo(4.2, -14.2 + bob);
+      ctx.lineTo(10.2, -14.2 + bob);
+      ctx.lineTo(8.2, -12.5 + bob);
+      ctx.lineTo(4.2, -12.5 + bob);
+    } else {
+      ctx.moveTo(-4.2, -14.2 + bob);
+      ctx.lineTo(-10.2, -14.2 + bob);
+      ctx.lineTo(-8.2, -12.5 + bob);
+      ctx.lineTo(-4.2, -12.5 + bob);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffd36a';
+    ctx.beginPath();
+    ctx.arc(0, -15.8 + bob, 1.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Service pistol when aiming.
+    if (cop.sight) {
+      ctx.strokeStyle = '#172033';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(face * 4.5, -3.6 + bob);
+      ctx.lineTo(face * 12.5, -4.6 + bob);
+      ctx.stroke();
+      ctx.strokeStyle = '#4d5f7f';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(face * 4.5, -3.6 + bob);
+      ctx.lineTo(face * 12.5, -4.6 + bob);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawPolice(t) {
+    if (!policeCalled) return;
+    if (heli) drawHelicopter(t);
+
+    if (!policeArrived) return;
+
+    for (const cop of policeUnits) {
+      if (cop.sight && player) {
+        const pp = playerPixel();
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 90, 80, 0.36)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 5]);
+        ctx.beginPath();
+        ctx.moveTo(cellPX(cop.x), cellPX(cop.y) - 4);
+        ctx.lineTo(pp.x, pp.y - 4);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    for (const cop of policeUnits) drawCop(cop, t);
+
+    for (const shot of policeShots) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, shot.life / shot.maxLife);
+      ctx.strokeStyle = '#ffe9b0';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(shot.x1, shot.y1);
+      ctx.lineTo(shot.x2, shot.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // Update loop
   // -------------------------------------------------------------------------
 
@@ -3959,6 +4577,8 @@
 
     if (state === 'playing' || state === 'fuse') {
       updateMovement(dt);
+      updateCameras(dt);
+      updatePolice(dt);
       refreshStanding();
       syncTouchControls();
     }
@@ -3992,6 +4612,7 @@
       explosionTimer += dt;
       if (explosionTimer >= EXPLOSION_DELAY) finishLevel();
     }
+    updatePoliceHud();
   }
 
   function loop(now) {
@@ -4072,6 +4693,17 @@
           particleCount: particles.length,
           pieceCount: housePieces.length,
           camera: { x: camX, y: camY, zoom: ZOOM, viewW: VIEW_W, viewH: VIEW_H },
+          cameras: currentLevel && currentLevel.cameras
+            ? currentLevel.cameras.map((cam) => ({ col: cam.col, progress: cam.progress, scanning: cam.scanning }))
+            : [],
+          police: {
+            called: policeCalled,
+            timer: policeTimer,
+            arrived: policeArrived,
+            cops: policeUnits.map((cop) => ({ x: cop.x, y: cop.y, sight: cop.sight, shots: cop.shotsFired })),
+            heli: heli ? { x: heli.x, shots: heli.shotsFired } : null,
+            hitCooldown: policeHitCooldown,
+          },
         };
       },
       start() {
@@ -4088,6 +4720,9 @@
       },
       setFuse(seconds) {
         if (state === 'fuse' && Number.isFinite(Number(seconds))) fuseTimer = Math.max(0, Number(seconds));
+      },
+      setPoliceTimer(seconds) {
+        if (policeCalled && !policeArrived && Number.isFinite(Number(seconds))) policeTimer = Math.max(0, Number(seconds));
       },
       pause() {
         pauseGame();
