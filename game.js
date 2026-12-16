@@ -10,13 +10,16 @@
   // -------------------------------------------------------------------------
 
   const COLS = 1000;
+  const WIDE_COLS = 2000;
+  const WIDE_LEVEL_START = 6;
   const ROWS = 18;
   const TILE = 40;
   const W = COLS * TILE;
   const H = ROWS * TILE;
   // The canvas backing store is fixed at 960x720 (see index.html). The camera
   // shows only a 640x480 slice of the long world, so the worker and tunnel
-  // stay large and readable while the map runs for 1,000 blocks sideways.
+  // stay large and readable while the map runs for 1,000 blocks sideways early
+  // on, then doubles to 2,000 blocks from level 6 onward.
   const SCREEN_W = 960;
   const SCREEN_H = 720;
   const ZOOM = 1.5;
@@ -216,6 +219,10 @@
     'The police helicopter only fires while you are at the surface.',
   ];
 
+  const ABILITIES = [
+    { id: 'none', name: 'None', description: 'No special effects.' },
+  ];
+
   // -------------------------------------------------------------------------
   // Small utilities
   // -------------------------------------------------------------------------
@@ -293,8 +300,20 @@
     return cx * TILE + TILE / 2;
   }
 
-  function isUnderground(x, y) {
-    return x >= 0 && x < COLS && y >= GROUND_ROW && y < ROWS;
+  function colsForLevel(number) {
+    return number >= WIDE_LEVEL_START ? WIDE_COLS : COLS;
+  }
+
+  function mapCols() {
+    return currentLevel ? currentLevel.cols : COLS;
+  }
+
+  function mapWidth() {
+    return currentLevel ? currentLevel.worldW : W;
+  }
+
+  function isUnderground(x, y, cols = mapCols()) {
+    return x >= 0 && x < cols && y >= GROUND_ROW && y < ROWS;
   }
 
   function loadNumber(key, fallback = 0) {
@@ -514,8 +533,8 @@
   // Level generation
   // -------------------------------------------------------------------------
 
-  function bfsReach(tiles) {
-    const seen = Array.from({ length: ROWS }, () => new Array(COLS).fill(false));
+  function bfsReach(tiles, cols) {
+    const seen = Array.from({ length: ROWS }, () => new Array(cols).fill(false));
     const queue = [[START_COL, START_ROW]];
     seen[START_ROW][START_COL] = true;
     for (let head = 0; head < queue.length; head++) {
@@ -523,7 +542,7 @@
       for (const dir of Object.values(DIRS)) {
         const nx = x + dir.x;
         const ny = y + dir.y;
-        if (!isUnderground(nx, ny) || seen[ny][nx] || tiles[ny][nx] === 'rock') continue;
+        if (!isUnderground(nx, ny, cols) || seen[ny][nx] || tiles[ny][nx] === 'rock') continue;
         seen[ny][nx] = true;
         queue.push([nx, ny]);
       }
@@ -531,24 +550,26 @@
     return seen;
   }
 
-  function allTargetsReachable(tiles, targets) {
-    const seen = bfsReach(tiles);
+  function allTargetsReachable(tiles, targets, cols) {
+    const seen = bfsReach(tiles, cols);
     return targets.every((t) => seen[t.y][t.x]);
   }
 
   function buildLevel(number) {
+    const cols = colsForLevel(number);
+    const worldW = cols * TILE;
     const styleIndex = (number - 1) % HOUSE_STYLES.length;
     const cycle = Math.floor((number - 1) / HOUSE_STYLES.length);
     const base = HOUSE_STYLES[styleIndex];
     const targetCount = TARGET_COUNTS[Math.min(number - 1, TARGET_COUNTS.length - 1)];
     const width = Math.min(9, base.width + (cycle > 0 ? 1 : 0));
-    const houseLeft = COLS - HOUSE_END_MARGIN - width;
+    const houseLeft = cols - HOUSE_END_MARGIN - width;
     const houseRight = houseLeft + width - 1;
     const floors = base.floors;
     const seed = (Math.imul(number, 2654435761) ^ 0x9E3779B9) >>> 0;
     const rng = mulberry32(seed);
     // Keep loot counts modest; the extra length mostly comes from stone and soil.
-    const widthBonus = Math.min(2, Math.max(0, Math.round((COLS - 24) / 12)));
+    const widthBonus = Math.min(2, Math.max(0, Math.round((cols - 24) / 12)));
 
     const style = Object.assign({}, base);
     const name = levelDisplayName(number);
@@ -558,34 +579,34 @@
 
     // Tile maps. Sky rows stay null; only rows GROUND_ROW..ROWS-1 are playable.
     const tiles = Array.from({ length: ROWS }, (_, y) =>
-      Array.from({ length: COLS }, (_, x) => (y >= GROUND_ROW ? 'dirt' : null))
+      Array.from({ length: cols }, (_, x) => (y >= GROUND_ROW ? 'dirt' : null))
     );
-    const dug = Array.from({ length: ROWS }, () => new Array(COLS).fill(false));
-    const items = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
+    const dug = Array.from({ length: ROWS }, () => new Array(cols).fill(false));
+    const items = Array.from({ length: ROWS }, () => new Array(cols).fill(null));
     dug[START_ROW][START_COL] = true;
 
     // One weak spot per house, centered under the footprint.
     const usableCols = [];
     for (let x = houseLeft + 1; x <= houseRight - 1; x++) usableCols.push(x);
-    const cols = [];
+    const targetCols = [];
     if (targetCount === 1) {
-      cols.push(usableCols[Math.floor((usableCols.length - 1) / 2)]);
+      targetCols.push(usableCols[Math.floor((usableCols.length - 1) / 2)]);
     } else {
       for (let i = 0; i < targetCount; i++) {
         const idx = Math.round((i * (usableCols.length - 1)) / Math.max(1, targetCount - 1));
-        cols.push(usableCols[idx]);
+        targetCols.push(usableCols[idx]);
       }
     }
     const rows = TARGET_ROWS[targetCount];
-    const targets = cols.map((x, i) => ({ x, y: rows[i], planted: false, index: i }));
+    const targets = targetCols.map((x, i) => ({ x, y: rows[i], planted: false, index: i }));
     for (const t of targets) tiles[t.y][t.x] = 'weak';
 
     // Rocks: placed in small clusters across the full crossing. Reachability is
     // validated once per layout attempt instead of on every single cluster.
-    const rockBudget = Math.min(6000, Math.round((9 + number * 3 + cycle * 3) * (COLS / 24)));
+    const rockBudget = Math.min(6000, Math.round((9 + number * 3 + cycle * 3) * (cols / 24)));
 
     function rockAllowed(x, y) {
-      if (x < 0 || x >= COLS || y < GROUND_ROW + 2 || y >= ROWS) return false;
+      if (x < 0 || x >= cols || y < GROUND_ROW + 2 || y >= ROWS) return false;
       if (tiles[y][x] !== 'dirt') return false;
       if (x <= 3 && y <= 8) return false;
       for (const t of targets) {
@@ -601,7 +622,7 @@
       const maxAttempts = Math.max(6000, rockBudget * 4);
       while (placedRocks < rockBudget && attempts < maxAttempts) {
         attempts++;
-        const sx = Math.floor(rng() * COLS);
+        const sx = Math.floor(rng() * cols);
         const sy = GROUND_ROW + 2 + Math.floor(rng() * (ROWS - GROUND_ROW - 2));
         if (!rockAllowed(sx, sy)) continue;
         const clusterSize = 1 + (rng() < 0.46 ? 1 : 0) + (rng() < 0.2 ? 1 : 0);
@@ -626,24 +647,24 @@
         placedRocks += added.length;
         placements.push(...added);
       }
-      if (allTargetsReachable(tiles, targets)) break;
+      if (allTargetsReachable(tiles, targets, cols)) break;
       for (const [rx, ry] of placements) tiles[ry][rx] = 'dirt';
     }
     // Extremely defensive fallback: if six layouts all boxed a target in, clear
     // the rock so the level can never become unwinnable.
-    if (!allTargetsReachable(tiles, targets)) {
+    if (!allTargetsReachable(tiles, targets, cols)) {
       for (let y = GROUND_ROW; y < ROWS; y++) {
-        for (let x = 0; x < COLS; x++) {
+        for (let x = 0; x < cols; x++) {
           if (tiles[y][x] === 'rock') tiles[y][x] = 'dirt';
         }
       }
     }
 
     // Loot: only on cells the player can actually reach.
-    const reachable = bfsReach(tiles);
+    const reachable = bfsReach(tiles, cols);
     const lootCandidates = [];
     for (let y = GROUND_ROW; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
+      for (let x = 0; x < cols; x++) {
         if (!reachable[y][x] || tiles[y][x] !== 'dirt') continue;
         if (x === START_COL && y === START_ROW) continue;
         if (Math.abs(x - START_COL) <= 1 && Math.abs(y - START_ROW) <= 1) continue;
@@ -676,7 +697,7 @@
     // Cameras sit on the surface from level 2 onward, well clear of the house.
     const cameras = [];
     if (number > 1) {
-      for (let col = CAMERA_FIRST_COL; col < COLS - 30; col += CAMERA_SPACING) {
+      for (let col = CAMERA_FIRST_COL; col < cols - 30; col += CAMERA_SPACING) {
         if (col >= houseLeft - CAMERA_HOUSE_CLEARANCE) continue;
         cameras.push({ col, progress: 0, scanning: false, destroyed: false });
       }
@@ -684,6 +705,8 @@
 
     const level = {
       number,
+      cols,
+      worldW,
       name,
       description,
       style,
@@ -1418,7 +1441,7 @@
     c.fillRect(px, py, 4, TILE);
 
     const lip = (nx, ny) => {
-      if (!isUnderground(nx, ny)) return { light: 'rgba(255, 196, 140, 0.2)', dark: 'rgba(20, 11, 7, 0.55)' };
+      if (!isUnderground(nx, ny, level.cols)) return { light: 'rgba(255, 196, 140, 0.2)', dark: 'rgba(20, 11, 7, 0.55)' };
       if (level.tiles[ny][nx] === 'rock') return { light: 'rgba(206, 200, 190, 0.3)', dark: 'rgba(18, 16, 14, 0.6)' };
       return { light: 'rgba(255, 196, 140, 0.2)', dark: 'rgba(20, 11, 7, 0.55)' };
     };
@@ -1450,14 +1473,14 @@
       c.fillStyle = lp.dark;
       c.fillRect(px + 2, py, 2, TILE);
     }
-    if (x < COLS - 1 && !level.dug[y][x + 1]) {
+    if (x < level.cols - 1 && !level.dug[y][x + 1]) {
       const lp = lip(x + 1, y);
       c.fillStyle = lp.light;
       c.fillRect(px + TILE - 2, py, 2, TILE);
       c.fillStyle = lp.dark;
       c.fillRect(px + TILE - 4, py, 2, TILE);
-    } else if (x === COLS - 1) {
-      const lp = lip(COLS, y);
+    } else if (x === level.cols - 1) {
+      const lp = lip(level.cols, y);
       c.fillStyle = lp.light;
       c.fillRect(px + TILE - 2, py, 2, TILE);
       c.fillStyle = lp.dark;
@@ -1493,7 +1516,7 @@
     const c = canvas.getContext('2d');
     c.translate(-cx * CHUNK_W, -cy * CHUNK_H);
     const x0 = cx * CHUNK_COLS;
-    const x1 = Math.min(COLS - 1, x0 + CHUNK_COLS - 1);
+    const x1 = Math.min(currentLevel.cols - 1, x0 + CHUNK_COLS - 1);
     const y0 = Math.max(GROUND_ROW, cy * CHUNK_ROWS);
     const y1 = Math.min(ROWS - 1, (cy + 1) * CHUNK_ROWS - 1);
     for (let y = y0; y <= y1; y++) {
@@ -1513,7 +1536,7 @@
 
   function drawTerrainChunks() {
     if (!currentLevel) return;
-    const lastCx = Math.floor((COLS - 1) / CHUNK_COLS);
+    const lastCx = Math.floor((currentLevel.cols - 1) / CHUNK_COLS);
     const lastCy = Math.floor((ROWS - 1) / CHUNK_ROWS);
     const cx0 = Math.floor(camX / CHUNK_W);
     const cx1 = Math.min(lastCx, Math.floor((camX + VIEW_W) / CHUNK_W));
@@ -1623,7 +1646,7 @@
 
     // Layered dusk hills, sampled only across the visible span.
     const hillStart = Math.max(0, Math.floor((camX - 24) / 12) * 12);
-    const hillEnd = Math.min(W, camX + VIEW_W + 24);
+    const hillEnd = Math.min(mapWidth(), camX + VIEW_W + 24);
     const drawHillLayer = (fill, base, amp1, freq1, phase1, amp2, freq2, phase2) => {
       const heightAt = (x) => base - amp1 * Math.sin(x * freq1 + phase1) - amp2 * Math.sin(x * freq2 + phase2);
       ctx.fillStyle = fill;
@@ -1789,7 +1812,7 @@
     const houseClearRight = currentLevel.houseX1 + 44;
     for (let i = firstTree; i <= lastTree; i++) {
       const x = i * TREE_SPACING + 50 + hash2(i, 3, 9) * 86;
-      if (x < 120 || x > W - 70) continue;
+      if (x < 120 || x > mapWidth() - 70) continue;
       if (x > houseClearLeft && x < houseClearRight) continue;
       const scale = 0.84 + hash2(i, 17, 5) * 0.16;
       const flip = hash2(i, 29, 7) > 0.5;
@@ -1889,7 +1912,7 @@
     }
     const pad = 6;
     const x0 = Math.max(0, minTX - pad);
-    const x1 = Math.min(COLS - 1, maxTX + pad);
+    const x1 = Math.min(currentLevel.cols - 1, maxTX + pad);
     const y0 = Math.max(GROUND_ROW, minTY - pad);
     const y1 = Math.min(ROWS - 1, maxTY + pad);
     const isFuse = state === 'fuse';
@@ -2817,8 +2840,8 @@
         p.x = p.sw / 2;
         p.vx = Math.abs(p.vx) * 0.35;
         p.vr *= 0.6;
-      } else if (p.x > W - p.sw / 2) {
-        p.x = W - p.sw / 2;
+      } else if (p.x > mapWidth() - p.sw / 2) {
+        p.x = mapWidth() - p.sw / 2;
         p.vx = -Math.abs(p.vx) * 0.35;
         p.vr *= 0.6;
       }
@@ -3122,6 +3145,7 @@
   let lastMoveSfxAt = -1e9;
   let pausedFrom = null;
   let soundEnabled = true;
+  let selectedAbilityId = 'none';
   let visualTime = 0;
   let toastTimer = null;
   let lastFrame = 0;
@@ -3170,7 +3194,7 @@
   function houseFrameTarget() {
     if (!currentLevel || !currentLevel.meta) return { x: 0, y: 0 };
     return {
-      x: clamp(currentLevel.meta.midX - VIEW_W * 0.5, 0, W - VIEW_W),
+      x: clamp(currentLevel.meta.midX - VIEW_W * 0.5, 0, mapWidth() - VIEW_W),
       y: 0,
     };
   }
@@ -3187,7 +3211,7 @@
     }
     const pp = playerPixel();
     return {
-      x: clamp(pp.x - VIEW_W * 0.5, CAMERA_LEFT_BIAS, W - VIEW_W),
+      x: clamp(pp.x - VIEW_W * 0.5, CAMERA_LEFT_BIAS, mapWidth() - VIEW_W),
       y: clamp(pp.y - VIEW_H * 0.68, 0, H - VIEW_H),
     };
   }
@@ -3205,7 +3229,7 @@
     camY += (target.y - camY) * k;
     if (Math.abs(target.x - camX) < 0.05) camX = target.x;
     if (Math.abs(target.y - camY) < 0.05) camY = target.y;
-    camX = clamp(camX, CAMERA_LEFT_BIAS, W - VIEW_W);
+    camX = clamp(camX, CAMERA_LEFT_BIAS, mapWidth() - VIEW_W);
     camY = clamp(camY, 0, H - VIEW_H);
   }
 
@@ -3540,6 +3564,22 @@
     window.requestAnimationFrame(focusPrimary);
   }
 
+  function abilityStripHTML() {
+    const cards = ABILITIES.map((ability) => {
+      const selected = ability.id === selectedAbilityId;
+      return `<button class="ability-card${selected ? ' is-selected' : ''}" type="button" data-action="choose-ability" data-ability="${escapeHtml(ability.id)}" aria-pressed="${selected}">
+        <span class="ability-name">${escapeHtml(ability.name)}</span>
+        <span class="ability-desc">${escapeHtml(ability.description)}</span>
+      </button>`;
+    }).join('');
+    return `
+      <div class="ability-strip" role="group" aria-label="Abilities">
+        <span class="ability-strip-label">Abilities</span>
+        <div class="ability-list">${cards}</div>
+      </div>
+    `;
+  }
+
   function menuHTML() {
     const no = currentLevel ? pad3(currentLevel.number) : '001';
     return `
@@ -3549,6 +3589,7 @@
       <div class="overlay-actions">
         <button class="btn btn-primary" type="button" data-action="start" data-primary>Play <span class="btn-arrow" aria-hidden="true">→</span></button>
       </div>
+      ${abilityStripHTML()}
       <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause</p>
     `;
   }
@@ -3650,6 +3691,12 @@
     const action = button.dataset.action;
     if (action === 'start' && state === 'menu') {
       openLevelSelectOverlay();
+    } else if (action === 'choose-ability' && state === 'menu') {
+      const id = button.dataset.ability;
+      if (id && id !== selectedAbilityId && ABILITIES.some((ability) => ability.id === id)) {
+        selectedAbilityId = id;
+        openMenuOverlay();
+      }
     } else if (action === 'choose-level' && state === 'menu') {
       const level = Number(button.dataset.level);
       if (Number.isInteger(level) && level >= 1 && level <= LEVEL_SELECT_COUNT) startAtLevel(level);
@@ -4210,7 +4257,7 @@
   }
 
   function makeCop(col, moveTimer) {
-    const x = clamp(Math.round(col), 0, COLS - 1);
+    const x = clamp(Math.round(col), 0, mapCols() - 1);
     currentLevel.dug[GROUND_ROW][x] = true;
     invalidateTerrain(x, GROUND_ROW);
     const cop = {
@@ -4233,9 +4280,9 @@
     policeWave = 1;
     policeWaveTimer = POLICE_WAVE_INTERVAL;
     nextCopId = 0;
-    const first = clamp(player.cx - 9, 0, COLS - 1);
-    let second = clamp(player.cx - 13, 0, COLS - 1);
-    if (second === first) second = clamp(first + 2, 0, COLS - 1);
+    const first = clamp(player.cx - 9, 0, mapCols() - 1);
+    let second = clamp(player.cx - 13, 0, mapCols() - 1);
+    if (second === first) second = clamp(first + 2, 0, mapCols() - 1);
     policeUnits = [];
     makeCop(first, 0.35);
     makeCop(second, 0.5);
@@ -4251,7 +4298,7 @@
   }
 
   function copSpawnBlocked(col) {
-    if (col < 0 || col >= COLS) return true;
+    if (col < 0 || col >= mapCols()) return true;
     if (player && player.cx === col) return true;
     if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
     if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
@@ -4264,18 +4311,18 @@
     if (!player) return 0;
     const offset = 9 + Math.floor((wave - POLICE_CAR_FIRST_WAVE) / 2) * 4;
     const side = wave % 2 === 0 ? 1 : -1;
-    const base = clamp(player.cx + side * offset, 0, COLS - 1);
+    const base = clamp(player.cx + side * offset, 0, mapCols() - 1);
     for (let d = 0; d < 80; d++) {
       const candidates = d === 0 ? [base] : [base + d, base - d];
       for (const col of candidates) {
         if (!copSpawnBlocked(col)) return col;
       }
     }
-    return clamp(base, 0, COLS - 1);
+    return clamp(base, 0, mapCols() - 1);
   }
 
   function carParkingBlocked(col, strict) {
-    if (col < 0 || col >= COLS) return true;
+    if (col < 0 || col >= mapCols()) return true;
     if (player && player.cx === col) return true;
     if (col >= currentLevel.houseLeft - 1 && col <= currentLevel.houseRight + 1) return true;
     if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
@@ -4293,7 +4340,7 @@
     if (!player) return 0;
     const tier = Math.floor((wave - POLICE_CAR_FIRST_WAVE) / 2);
     const side = (wave - POLICE_CAR_FIRST_WAVE) % 2 === 0 ? -1 : 1;
-    const base = clamp(player.cx + side * (6 + tier * 4), 0, COLS - 1);
+    const base = clamp(player.cx + side * (6 + tier * 4), 0, mapCols() - 1);
     for (const strict of [true, false]) {
       for (let d = 0; d < 40; d++) {
         const candidates = d === 0 ? [base] : [base + d, base - d];
@@ -4596,7 +4643,7 @@
     for (const cam of currentLevel.cameras) {
       if (cam.destroyed) continue;
       const leftCol = Math.max(0, cam.col - CAMERA_SCAN_RADIUS);
-      const rightCol = Math.min(COLS - 1, cam.col + CAMERA_SCAN_RADIUS);
+      const rightCol = Math.min(mapCols() - 1, cam.col + CAMERA_SCAN_RADIUS);
       for (let row = topRow; row <= bottomRow; row++) {
         const y = row * TILE;
         if (y + TILE < viewTop || y > viewBottom) continue;
@@ -5169,9 +5216,9 @@
         return {
           state,
           level: currentLevel ? currentLevel.number : 0,
-          cols: COLS,
+          cols: mapCols(),
           rows: ROWS,
-          worldW: W,
+          worldW: mapWidth(),
           worldH: H,
           timings: { walk: WALK_TIME, dig: DIG_TIME },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
@@ -5191,6 +5238,7 @@
           housesDemolished,
           overlayOpen: !dom.overlay.hidden,
           overlayKind: dom.overlay.dataset.kind || null,
+          ability: selectedAbilityId,
           levelStartScore,
           dugCount,
           particleCount: particles.length,
@@ -5256,7 +5304,7 @@
         if (!currentLevel) return [];
         const out = [];
         for (let y = GROUND_ROW; y < ROWS; y++) {
-          for (let x = 0; x < COLS; x++) {
+          for (let x = 0; x < currentLevel.cols; x++) {
             if (currentLevel.items[y][x]) out.push({ x, y, item: currentLevel.items[y][x], dug: currentLevel.dug[y][x] });
           }
         }
@@ -5266,7 +5314,7 @@
         if (!currentLevel) return [];
         const out = [];
         for (let y = GROUND_ROW; y < ROWS; y++) {
-          for (let x = 0; x < COLS; x++) {
+          for (let x = 0; x < currentLevel.cols; x++) {
             if (currentLevel.tiles[y][x] === 'rock') out.push({ x, y });
           }
         }

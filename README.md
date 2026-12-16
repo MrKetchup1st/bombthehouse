@@ -19,8 +19,9 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 ## Features
 
 - **A level picker after Play** — choose any of the first twelve houses, including the Mark II rounds, and jump straight in. Back returns to the title.
+- **An Abilities strip in the title menu** — pick the modifier for a run before pressing Play. Right now the only option is **None**, which has no special effects.
 - **A zoomed-in, 1.5× follow camera** that keeps the digger, tunnels, and blast zones large and readable.
-- **A 1,000-block-wide neighborhood** — the house waits at the far right end, nearly 1,000 blocks from the far-left entrance. The menu frames the house; the play camera chases the worker across the whole crossing.
+- **A neighborhood that doubles** — levels 1–5 run 1,000 blocks wide; from level 6 onward each map runs 2,000 blocks wide. The house waits at the far right end either way. The menu frames the house; the play camera chases the worker across the whole crossing.
 - **A HOUSE pointer** at the edge of the screen whenever the house is off-camera — it counts down the blocks remaining — plus a right-pointing arrow on the entrance sign.
 - **Original digging pace** — digging a new block takes 0.135 seconds and retracing old tunnel takes 0.09 seconds, the same timings the game launched with.
 - **No level timer** — tunnel at your own pace; the only countdowns are the 5.5-second fuse and the police response and backup timers.
@@ -40,6 +41,8 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 - **Synthesized sound** with Web Audio (no audio files) and a mute toggle that is remembered.
 - **Local best score**, saved in the browser.
 
+![The title menu with its Abilities strip and None selected](assets/abilities.png)
+
 ![The house coming down](assets/explosion.png)
 
 ## How to play
@@ -51,6 +54,8 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 5. **Repeat.** A safe escape pays a clear bonus. The next house is always a little bigger and a little more heavily rocked.
 
 ![The level picker after pressing Play](assets/level-select.png)
+
+The title menu's **Abilities** strip is shown before Play. Only **None** is available right now, and it has no special effects.
 
 A few things worth knowing:
 
@@ -99,7 +104,7 @@ Starting on level 2, cameras are bolted to the surface every 100 blocks. They sc
 | On-screen D-pad | Hold to dig (touch devices / narrow screens) |
 | On-screen **Plant charge** | Plant a charge while standing on a weak spot |
 
-The map runs 1,000 blocks from side to side. The camera frames roughly 16×12 blocks at a time and eases toward the worker, so you always see the nearby tunnel in detail without having to steer the view yourself. Head right from the entrance — the house is at the far end of the neighborhood, and a **HOUSE** pointer at the screen edge counts down the remaining blocks until the camera catches up.
+The first five maps run 1,000 blocks from side to side; from level 6 onward, each map runs 2,000 blocks wide. The camera frames roughly 16×12 blocks at a time and eases toward the worker, so you always see the nearby tunnel in detail without having to steer the view yourself. Head right from the entrance — the house is at the far end of the neighborhood, and a **HOUSE** pointer at the screen edge counts down the remaining blocks until the camera catches up.
 
 ## Run it locally
 
@@ -115,20 +120,22 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 
 ## How it works
 
-- **Rendering:** One HTML5 `<canvas>` at 960×720. Soil, rocks, tunnels, houses, the demolition worker, charges, and explosions are all drawn at runtime with Canvas 2D — the game has no sprite or image assets. Terrain is rendered lazily into small 8×8-block offscreen chunks around the viewport and rebuilt only when a tile in that chunk changes, so the 1,000-block world never needs a 40,000-pixel canvas.
-- **Camera:** The 1,000×18-tile world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. The house sits at the far right end, with six blocks of open ground beyond it. The title screen frames the house; during play the camera chases the worker. At detonation it cuts to the house for the collapse, and it stays there behind the level-clear overlay.
+- **Rendering:** One HTML5 `<canvas>` at 960×720. Soil, rocks, tunnels, houses, the demolition worker, charges, and explosions are all drawn at runtime with Canvas 2D — the game has no sprite or image assets. Terrain is rendered lazily into small 8×8-block offscreen chunks around the viewport and rebuilt only when a tile in that chunk changes, so a 1,000- or 2,000-block world never needs a 40,000- or 80,000-pixel canvas.
+- **Camera:** The 1,000×18- or 2,000×18-tile world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. The house sits at the far right end, with six blocks of open ground beyond it. The title screen frames the house; during play the camera chases the worker. At detonation it cuts to the house for the collapse, and it stays there behind the level-clear overlay.
 - **Sky and scenery:** Stars, clouds, hills, and trees are generated for the visible span, so the same handful of drawing calls work at the entrance, at the house, or anywhere in between.
-- **Level picker:** Pressing **Play** opens a twelve-button house picker (levels 1–12). Choosing any level starts with three nerves, a clean score, and no carried-over cameras or police state; a run that starts at level 5 advances to level 6 as normal. **Back** restores the title overlay. Hovering or focusing a button previews the house name.
+- **Level picker:** Pressing **Play** opens a twelve-button house picker (levels 1–12). Choosing any level starts with three nerves, a clean score, and no carried-over cameras or police state; a run that starts at level 5 advances to level 6 as normal. Levels 1–5 use 1,000-block maps; levels 6–12 use 2,000-block maps. **Back** restores the title overlay. Hovering or focusing a button previews the house name.
 - **Long-haul pacing:** Digging takes 0.135 seconds and walking through old tunnel 0.09 seconds per block — the original launch pace, about 7.4 new blocks a second. There is no level-wide time limit.
 - **Surveillance:** Level 2+ levels place cameras on the surface every 100 blocks. Each camera scans rows 3–8 (the top six underground rows) within eight blocks to either side, and every tile in those watched bands is tinted yellow. Its bar advances at 1/2 per second while scanning and drains at 1/10 per second otherwise. A full bar starts a 60-second police timer. Standing at row 3 in a camera's column destroys it: its bar and watched band disappear, and a broken post remains.
 - **Police waves:** When the first timer expires, two officers spawn on the surface near the player and tunnel one cell at a time toward the player's current row and column. A new wave arrives every 60 seconds after that: each wave adds one officer, and from wave 2 onward one police car also pulls up. The chip shows the current officer count and the countdown to the next wave. Officers still dig at one cell per 0.16 seconds and cross old tunnel at one cell per 0.12 seconds, and shoot only when aligned on a row or column with a clear tunnel within nine blocks.
 - **Police cars and stuns:** Cars drive in from off-screen to a surface column near the player. Once parked, a car checks the support tile beneath its center; when that tile is dug out it falls. A fall of two tiles detonates the car. The explosion never damages the player; it sets a two-second stun that freezes all officers' movement and fire, then they resume. Each car stands on a single support column, and rows 3–4 are always diggable.
 - **Helicopter:** The helicopter targets a point 96 pixels to the right of the player's column, follows at rate 6, and fires while the player is on the top row. Its turret pivot is under the nose. The gun rests at 45° below horizontal and, when the player is surfaced, clamps its aim toward the player to 30°–60° (45° ± 15°). Shots leave from the muzzle. Each hit removes a nerve with a short grace period.
-- **Wide-map balance:** The rock budget scales with the 1,000-column world, and the finished rock layout is checked with a breadth-first search once per layout attempt so the weak spot stays reachable.
+- **Wide-map balance:** The rock budget scales with the current map width, and the finished rock layout is checked with a breadth-first search once per layout attempt so the weak spot stays reachable.
+- **Abilities:** The title overlay renders an abilities strip from a short list. There is currently one entry, **None**, which has no effect; selecting it only changes menu state. The selection is kept for future modifiers.
+- **Map widths:** Level 6 onward doubles the column count to 2,000, widens the rock budget, and generates more surface cameras. The camera, house pointer, police spawns, and terrain borders all read the current level's width.
 - **Houses:** Each house is pre-rendered to its own small offscreen layer covering just the house. On detonation that layer is sliced into source rectangles that become physics-driven debris.
 - **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. The single weak spot sits centered under the house. The rock layout is validated with a breadth-first search so the weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.
-- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, the level picker, fuse escapes, unsafe blasts, timer-free play, yellow camera-range marking, camera destruction, increasing police waves, police-car arrivals, falls, explosions and stuns, aiming turret tracking, camera scanning and call timers, police line-of-sight fire, helicopter surface fire, game over, and 12-level progression.
+- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, the title-menu Abilities strip, the level picker, 1,000-to-2,000-block map transitions, fuse escapes, unsafe blasts, timer-free play, yellow camera-range marking, camera destruction, increasing police waves, police-car arrivals, falls, explosions and stuns, aiming turret tracking, camera scanning and call timers, police line-of-sight fire, helicopter surface fire, game over, and 12-level progression.
 
 ### Project layout
 
@@ -140,6 +147,7 @@ bombthehouse/
 ├── favicon.svg         # Bomb favicon
 ├── assets/
 │   ├── screenshot.png   # README hero — fuse moment
+│   ├── abilities.png    # README shot of the title-menu Abilities strip
 │   ├── explosion.png    # README shot of the house coming down
 │   ├── level-select.png # README shot of the Play level picker
 │   ├── police.png       # README shot of the cameras and police response
