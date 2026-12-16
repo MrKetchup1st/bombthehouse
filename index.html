@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Bomb the House — Dig. Plant. Demolish.</title>
-  <meta name="description" content="Bomb the House is a free 2D browser game: dig a 1,000-block tunnel, plant charges on every weak spot under the house, and get clear before the fuse runs out.">
+  <meta name="description" content="Bomb the House is a free 2D browser game: dig a 1,000-block tunnel, plant a charge on the weak spot under the house, and get clear before the fuse runs out.">
   <meta name="theme-color" content="#14100d">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Bomb the House">
@@ -76,9 +76,9 @@
             <span class="hud-value hearts" id="hudHearts" aria-label="3 of 3 nerves left">♥♥♥</span>
           </div>
           <div class="hud-cell hud-plan-cell">
-            <span class="hud-label">Charges</span>
+            <span class="hud-label">Charge</span>
             <span class="hud-plan">
-              <span class="hud-value" id="hudCharges">0/2</span>
+              <span class="hud-value" id="hudCharges">0/1</span>
               <span class="pips" id="hudPips" aria-hidden="true"></span>
             </span>
           </div>
@@ -104,7 +104,7 @@
               <div class="overlay-inner">
                 <p class="overlay-kicker">Demolition order no. 001</p>
                 <h2 class="overlay-title" id="overlayTitle"><span class="title-accent">Bomb</span><span class="title-line">the House</span></h2>
-                <p class="overlay-lead">Dig beneath the house, plant a charge on every weak spot, and get clear before the fuse burns down.</p>
+                <p class="overlay-lead">Dig beneath the house, plant a charge on its weak spot, and get clear before the fuse burns down.</p>
                 <div class="overlay-actions">
                   <button class="btn btn-primary" type="button" data-action="start" data-primary>Start digging <span class="btn-arrow" aria-hidden="true">→</span></button>
                 </div>
@@ -151,19 +151,19 @@
             <span class="order-no" id="orderNo">No. 001</span>
           </div>
           <h2 class="house-name" id="houseName">The Gingerbread Cottage</h2>
-          <p class="house-desc" id="houseDesc">Two weak spots, one smug little chimney, and absolutely no idea what is coming.</p>
+          <p class="house-desc" id="houseDesc">One weak spot, one smug little chimney, and absolutely no idea what is coming.</p>
 
           <div class="target-block">
             <div class="target-head">
-              <span>Weak spots</span>
-              <b id="targetProgressText">0 / 2 charged</b>
+              <span>Weak spot</span>
+              <b id="targetProgressText">0 / 1 charged</b>
             </div>
             <div class="target-pips" id="targetPips" aria-hidden="true"></div>
-            <p class="target-help" id="targetHelp">Dig right toward the house — the glowing weak spots are under it.</p>
+            <p class="target-help" id="targetHelp">Dig right toward the house — the glowing weak spot is under it.</p>
           </div>
 
           <div class="stat-strip">
-            <div><span>Loot</span><b id="sideLoot">0 / 9</b></div>
+            <div><span>Loot</span><b id="sideLoot">0 / 8</b></div>
             <div><span>Level</span><b id="sideLevel">1</b></div>
           </div>
         </section>

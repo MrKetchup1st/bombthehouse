@@ -48,12 +48,9 @@
   const SAVE_BEST = 'bombthehouse.best.v1';
   const SAVE_SOUND = 'bombthehouse.sound.v1';
 
-  const TARGET_COUNTS = [2, 3, 3, 4, 4, 5];
+  const TARGET_COUNTS = [1];
   const TARGET_ROWS = {
-    2: [8, 11],
-    3: [6, 9, 12],
-    4: [6, 8, 11, 13],
-    5: [6, 8, 10, 12, 14],
+    1: [9],
   };
 
   const DIRS = {
@@ -87,7 +84,7 @@
   const HOUSE_STYLES = [
     {
       name: 'The Gingerbread Cottage',
-      desc: 'Two weak spots, one smug little chimney, and absolutely no idea what is coming.',
+      desc: 'One weak spot, one smug little chimney, and absolutely no idea what is coming.',
       width: 6, floors: 1,
       roof: '#c9482f', roofDark: '#8f2d1c', roofLight: '#e26a46',
       wall: '#f2ddb5', wallDark: '#cfaf80', trim: '#7b492a', trimLight: '#fbf0dd',
@@ -147,7 +144,7 @@
     },
     {
       name: "The Mayor's Mansion",
-      desc: 'Five weak spots and a suspicious amount of gold under the rose garden.',
+      desc: 'One weak spot and a suspicious amount of gold under the rose garden.',
       width: 9, floors: 2,
       roof: '#7a2e31', roofDark: '#4d1a1c', roofLight: '#9a4746',
       wall: '#d7c5a3', wallDark: '#b29f7d', trim: '#eadbc3', trimLight: '#fbf2e2',
@@ -169,12 +166,12 @@
 
   const TIPS = [
     'Rock cannot be dug. If a tunnel dead-ends, try a different angle.',
-    'Gold adds 2 seconds and 50 points. Gems are worth 150 points and 4 extra seconds.',
-    'The fuse only starts after the final charge is planted. Leave yourself a clear way out.',
+    'Gold adds 50 points. Gems add 150 points and are always worth the detour.',
+    'The fuse only starts once the charge is planted. Leave yourself a clear way out.',
     'You can keep digging during the fuse, but a tunnel you already dug is faster to run through.',
     'Any tile outside the red blast zones is safe when the fuse hits zero.',
-    'Bombs are planted on weak spots only. Stand right on the glowing target to plant one.',
-    'Blast zones reach further than they look. Follow the red tiles and step off the edge before the timer runs out.',
+    'Bombs are planted on the weak spot only. Stand right on the glowing target to plant one.',
+    'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
   ];
 
   // -------------------------------------------------------------------------
@@ -491,13 +488,17 @@
     const items = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
     dug[START_ROW][START_COL] = true;
 
-    // Weak spots: evenly spread across the house footprint and stepped down in depth.
+    // One weak spot per house, centered under the footprint.
     const usableCols = [];
     for (let x = houseLeft + 1; x <= houseRight - 1; x++) usableCols.push(x);
     const cols = [];
-    for (let i = 0; i < targetCount; i++) {
-      const idx = Math.round((i * (usableCols.length - 1)) / Math.max(1, targetCount - 1));
-      cols.push(usableCols[idx]);
+    if (targetCount === 1) {
+      cols.push(usableCols[Math.floor((usableCols.length - 1) / 2)]);
+    } else {
+      for (let i = 0; i < targetCount; i++) {
+        const idx = Math.round((i * (usableCols.length - 1)) / Math.max(1, targetCount - 1));
+        cols.push(usableCols[idx]);
+      }
     }
     const rows = TARGET_ROWS[targetCount];
     const targets = cols.map((x, i) => ({ x, y: rows[i], planted: false, index: i }));
@@ -3189,7 +3190,7 @@
     } else if (currentLevel.houseDestroyed) {
       help = 'House demolished. Nothing left to charge.';
     } else if (plantedCount === 0) {
-      help = 'Dig right toward the house — the glowing weak spots are under it.';
+      help = 'Dig right toward the house — the glowing weak spot is under it.';
     } else if (plantedCount < currentLevel.targets.length) {
       help = `${plantedCount} of ${currentLevel.targets.length} charges planted. Keep digging.`;
     } else {
@@ -3395,7 +3396,7 @@
     return `
       <p class="overlay-kicker">Demolition order no. ${no}</p>
       <h2 class="overlay-title" id="overlayTitle"><span class="title-accent">Bomb</span><span class="title-line">the House</span></h2>
-      <p class="overlay-lead">Dig beneath the house, plant a charge on every weak spot, and get clear before the fuse burns down.</p>
+      <p class="overlay-lead">Dig beneath the house, plant a charge on its weak spot, and get clear before the fuse burns down.</p>
       <div class="overlay-actions">
         <button class="btn btn-primary" type="button" data-action="start" data-primary>Start digging <span class="btn-arrow" aria-hidden="true">→</span></button>
       </div>

@@ -6,13 +6,13 @@ A free, fast 2D browser game about one very determined demolition worker and a n
 
 ### [▶ Play Bomb the House in your browser](https://mrketchup1st.github.io/bombthehouse/)
 
-![Bomb the House gameplay — a zoomed-in tunnel, two planted charges, and the fuse lit](assets/screenshot.png)
+![Bomb the House gameplay — a zoomed-in tunnel, one planted charge, and the fuse lit](assets/screenshot.png)
 
 ## What is this?
 
-You are a demolition worker with a hard hat, a hi-vis vest, and a permit. Each house has a few **weak spots** hidden in the dirt beneath it. Dig a tunnel under the house, plant a charge on every glowing target, then get out of the red blast zone before the fuse reaches zero.
+You are a demolition worker with a hard hat, a hi-vis vest, and a permit. Each house has a single **weak spot** hidden in the dirt beneath it. Dig a tunnel under the house, plant a charge on the glowing target, then get out of the red blast zone before the fuse reaches zero.
 
-The last charge lights the fuse. If you make it clear, the house comes down and you earn a clean-getaway bonus. If you are still inside the blast zone when it goes off, the house still falls — but you lose a nerve and the bonus. There is no level-wide timer: the only countdown is the 5.5-second fuse after the final charge.
+The charge lights the fuse. If you make it clear, the house comes down and you earn a clean-getaway bonus. If you are still inside the blast zone when it goes off, the house still falls — but you lose a nerve and the bonus. There is no level-wide timer: the only countdown is the 5.5-second fuse after the charge is planted.
 
 No installs. No accounts. No external libraries. Just a digger with a plan.
 
@@ -22,12 +22,12 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 - **A 1,000-block-wide neighborhood** — the house waits at the far right end, nearly 1,000 blocks from the far-left entrance. The menu frames the house; the play camera chases the worker across the whole crossing.
 - **A HOUSE pointer** at the edge of the screen whenever the house is off-camera — it counts down the blocks remaining — plus a right-pointing arrow on the entrance sign.
 - **Original digging pace** — digging a new block takes 0.135 seconds and retracing old tunnel takes 0.09 seconds, the same timings the game launched with.
-- **No level timer** — tunnel at your own pace; the only clock is the 5.5-second fuse after you plant the last charge.
+- **No level timer** — tunnel at your own pace; the only clock is the 5.5-second fuse after you plant the charge.
 - **An animated demolition worker** — hard hat, hi-vis vest, and shovel — drawn entirely at runtime.
 - **Dig anywhere** through grid-based soil with instant, tactile feedback.
-- **Eight house designs**, then Mark II, III… with wider layouts, more weak spots, and more rock.
+- **Eight house designs**, then Mark II, III… with wider layouts and more rock.
 - **Rock and loot** — gold adds 50 points; gems add 150 points.
-- **Real fuse escape** — the final charge starts a 5.5-second fuse while red blast-zone tiles show exactly where not to stand.
+- **Real fuse escape** — the charge starts a 5.5-second fuse while red blast-zone tiles show exactly where not to stand.
 - **Houses fall apart** into tumbling roof and wall pieces with fireballs, smoke, sparks, screen shake, and dust. At detonation the camera cuts back to the house so you never miss the collapse — even if you are already well down the tunnel.
 - **Three nerves per house** — every attempt is a little negotiation with gravity and the blast zone.
 - **Keyboard and touch controls**, responsive from small phones up to large desktops.
@@ -40,12 +40,12 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 
 1. **Dig.** Use `WASD` or the arrow keys. Hold a direction to keep digging.
 2. **Plant.** Stand on a glowing weak spot and press `Space` — or tap **Plant charge** on a touch screen.
-3. **Run.** The last charge lights a 5.5-second fuse. Red hatched tiles mark the blast zone. Get outside every planted bomb's radius before the fuse burns down.
+3. **Run.** The charge lights a 5.5-second fuse. Red hatched tiles mark the blast zone. Get outside the bomb's radius before the fuse burns down.
 4. **Repeat.** A safe escape pays a clear bonus. The next house is always a little bigger and a little more heavily rocked.
 
 A few things worth knowing:
 
-- **Rock cannot be dug.** Every level is checked to make sure all weak spots are still reachable, but you may need to change your route.
+- **Rock cannot be dug.** Every level is checked to make sure the weak spot is still reachable, but you may need to change your route.
 - **You can keep digging during the fuse**, though retracing a tunnel you already dug is faster.
 - **Loot is worth a detour.** Gold is worth 50 points; gems are worth 150 points.
 - **A singed getaway** costs a nerve and the clear bonus, but the house still comes down. Surviving a house restores nerves to three for the next one.
@@ -92,9 +92,9 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 - **Camera:** The 1,000×18-tile world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. The house sits at the far right end, with six blocks of open ground beyond it. The title screen frames the house; during play the camera chases the worker. At detonation it cuts to the house for the collapse, and it stays there behind the level-clear overlay.
 - **Sky and scenery:** Stars, clouds, hills, and trees are generated for the visible span, so the same handful of drawing calls work at the entrance, at the house, or anywhere in between.
 - **Long-haul pacing:** Digging takes 0.135 seconds and walking through old tunnel 0.09 seconds per block — the original launch pace, about 7.4 new blocks a second. There is no level-wide time limit.
-- **Wide-map balance:** The rock budget scales with the 1,000-column world, and the finished rock layout is checked with a breadth-first search once per layout attempt so every weak spot stays reachable.
+- **Wide-map balance:** The rock budget scales with the 1,000-column world, and the finished rock layout is checked with a breadth-first search once per layout attempt so the weak spot stays reachable.
 - **Houses:** Each house is pre-rendered to its own small offscreen layer covering just the house. On detonation that layer is sliced into source rectangles that become physics-driven debris.
-- **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. Weak spots are spread across the footprint and stepped down in depth. The rock layout is validated with a breadth-first search so every weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
+- **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. The single weak spot sits centered under the house. The rock layout is validated with a breadth-first search so the weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.
 - **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, fuse escapes, unsafe blasts, game over, timer-free play, and 12-level progression.
 
