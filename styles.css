@@ -503,6 +503,73 @@ canvas {
   box-shadow: 0 0 0 4px rgba(126, 174, 255, 0.18);
 }
 
+/* ---------- In-run ability button ---------- */
+
+.ability-toggle {
+  position: absolute;
+  right: clamp(8px, 1.6cqw, 14px);
+  bottom: clamp(8px, 1.6cqw, 14px);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px 6px 7px;
+  border: 1px solid rgba(255, 236, 210, 0.28);
+  border-radius: 999px;
+  background: rgba(15, 10, 7, 0.9);
+  color: var(--cream);
+  font-family: var(--font-body);
+  font-size: clamp(9.5px, 1.2cqw, 12px);
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.ability-toggle:hover {
+  border-color: rgba(255, 225, 160, 0.58);
+  background: rgba(45, 30, 18, 0.94);
+}
+
+.ability-toggle:active {
+  transform: translateY(1px);
+}
+
+.ability-toggle:focus-visible {
+  outline: 2px solid #ffb347;
+  outline-offset: 2px;
+}
+
+.ability-toggle.is-on {
+  border-color: rgba(255, 225, 90, 0.7);
+  background: rgba(70, 54, 11, 0.94);
+  color: #fff3a6;
+  box-shadow: 0 0 0 1px rgba(255, 225, 90, 0.12), 0 6px 20px rgba(0, 0, 0, 0.34);
+}
+
+.ability-toggle-key {
+  display: grid;
+  place-items: center;
+  min-width: 19px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 236, 210, 0.32);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  line-height: 1;
+}
+
+/* The button is for the live run, not the title/pause/game-over overlays. */
+.overlay:not([hidden]) ~ .ability-toggle {
+  display: none;
+}
+
 @keyframes chip-in-left {
   from { opacity: 0; transform: translateY(-7px); }
   to { opacity: 1; transform: translateY(0); }

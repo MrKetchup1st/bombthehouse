@@ -82,6 +82,7 @@
   const SMG_DAMAGE = 1;
   const SMG_HIT_RADIUS = 16;
   const SMG_TRACER_LIFE = 0.12;
+  const SMG_TRACER_COLOR = '#fff36a';
   const SMG_MAG_SIZE = 14;
   const SMG_RELOAD_BLOCKS = 25;
   const COP_SIGHT_RANGE = 9;
@@ -260,6 +261,8 @@
     'Breaking a water pipe takes two mining ticks. The burst flushes you toward the nearest camera or ground sensor, tearing through soil but not stone.',
     'A 3x3 water pipe splashes dirty water on you: walking and digging are slower for the next 20 blocks.',
     'Ground sensors break after you enter their lower-half scan band, but they still call the police before they go down.',
+    'Press 1 (or the SMG button) to toggle the SMG; it starts inactive each house.',
+    'SMG shots are hitscan — officer damage lands on the same frame as the yellow beam.',
   ];
 
   const ABILITIES = [
@@ -3373,21 +3376,59 @@
 
     drawHousePointer();
     drawStatusBadge();
+    drawSmgReticle();
+  }
+
+  function drawSmgReticle() {
+    if (!smgAim || selectedAbilityId !== 'smg') return;
+    if (state !== 'playing' && state !== 'fuse') return;
+    const x = smgAim.x;
+    const y = smgAim.y;
+    ctx.save();
+    ctx.strokeStyle = smgActive ? SMG_TRACER_COLOR : 'rgba(204, 215, 224, 0.78)';
+    ctx.lineWidth = smgActive ? 2.1 : 1.5;
+    ctx.lineCap = 'round';
+    const gap = 3.4;
+    const arm = smgActive ? 10 : 8;
+    ctx.beginPath();
+    ctx.moveTo(x - arm, y);
+    ctx.lineTo(x - gap, y);
+    ctx.moveTo(x + gap, y);
+    ctx.lineTo(x + arm, y);
+    ctx.moveTo(x, y - arm);
+    ctx.lineTo(x, y - gap);
+    ctx.moveTo(x, y + gap);
+    ctx.lineTo(x, y + arm);
+    ctx.stroke();
+    ctx.fillStyle = smgActive ? '#fff9be' : 'rgba(224, 232, 238, 0.85)';
+    ctx.beginPath();
+    ctx.arc(x, y, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   function drawStatusBadge() {
     if (!currentLevel || (state !== 'playing' && state !== 'fuse')) return;
     const rows = [];
     if (selectedAbilityId === 'smg') {
-      const reloading = smgAmmo <= 0;
-      rows.push({
-        label: reloading ? 'SMG RELOAD' : 'SMG',
-        value: reloading
-          ? `${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks`
-          : `${smgAmmo}/${SMG_MAG_SIZE}${smgAmmo < SMG_MAG_SIZE ? ` · R ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS}` : ''}`,
-        fraction: reloading ? smgMinedSinceReload / SMG_RELOAD_BLOCKS : smgAmmo / SMG_MAG_SIZE,
-        color: reloading ? '#ffd166' : '#8fe9ff',
-      });
+      if (!smgActive) {
+        rows.push({
+          label: 'SMG OFF',
+          value: `PRESS 1 · ${smgAmmo}/${SMG_MAG_SIZE}`,
+          fraction: smgAmmo / SMG_MAG_SIZE,
+          color: '#c7d0d8',
+        });
+      } else {
+        const reloading = smgAmmo <= 0;
+        rows.push({
+          label: reloading ? 'SMG RELOAD' : 'SMG ON',
+          value: reloading
+            ? `${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks`
+            : `${smgAmmo}/${SMG_MAG_SIZE}${smgAmmo < SMG_MAG_SIZE ? ` · R ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS}` : ''}`,
+          fraction: reloading ? smgMinedSinceReload / SMG_RELOAD_BLOCKS : smgAmmo / SMG_MAG_SIZE,
+          color: reloading ? '#ffd166' : '#fff36a',
+        });
+      }
     }
     if (dirtyWaterBlocks > 0) {
       rows.push({
@@ -3539,6 +3580,7 @@
   let smgShotsFired = 0;
   let smgAmmo = SMG_MAG_SIZE;
   let smgMinedSinceReload = 0;
+  let smgActive = false;
   let dirtyWaterBlocks = 0;
   let playerShots = [];
   let visualTime = 0;
@@ -3551,7 +3593,7 @@
       'game', 'gameFrame', 'overlay', 'overlayCard', 'toast', 'soundBtn', 'soundLabel',
       'pauseBtn', 'pauseLabel', 'hudLevel', 'hudHealth', 'healthBar', 'healthFill', 'hudCoins',
       'hudCharges', 'hudPips', 'hudScore', 'hudBest', 'fuseBanner', 'fuseBannerText',
-      'policeBanner', 'policeBannerText',
+      'policeBanner', 'policeBannerText', 'abilityToggle', 'abilityToggleLabel',
       'touchBomb', 'orderNo', 'houseName', 'houseDesc', 'targetProgressText', 'targetPips',
       'targetHelp', 'sideLoot', 'sideLevel', 'tipText',
     ];
@@ -3845,6 +3887,7 @@
     smgShotsFired = 0;
     smgAmmo = SMG_MAG_SIZE;
     smgMinedSinceReload = 0;
+    smgActive = false;
     dirtyWaterBlocks = 0;
     policeHurtFxCooldown = 0;
     shake = 0;
@@ -3856,7 +3899,8 @@
     dom.toast.classList.remove('is-visible');
     window.clearTimeout(toastTimer);
     clearTerrainCache();
-    dom.game.classList.toggle('is-smg-armed', selectedAbilityId === 'smg');
+    syncSmgCursor();
+    syncAbilityButton();
     updateHUD();
     updateSidePanel();
     refreshStanding();
@@ -4011,7 +4055,9 @@
 
   function menuHTML() {
     const no = currentLevel ? pad3(currentLevel.number) : '001';
-    const smgHint = selectedAbilityId === 'smg' ? ' · <kbd>Mouse</kbd> aim &amp; hold to fire' : '';
+    const smgHint = selectedAbilityId === 'smg'
+      ? ' · <kbd>Mouse</kbd> aim &amp; hold to fire · in-run <kbd>1</kbd> toggles SMG'
+      : ' · in-run <kbd>1</kbd> toggles SMG';
     return `
       <p class="overlay-kicker">Demolition order no. ${no}</p>
       <h2 class="overlay-title" id="overlayTitle"><span class="title-accent">Bomb</span><span class="title-line">the House</span></h2>
@@ -4124,6 +4170,7 @@
       const id = button.dataset.ability;
       if (id && id !== selectedAbilityId && ABILITIES.some((ability) => ability.id === id)) {
         selectedAbilityId = id;
+        syncSmgCursor();
         openMenuOverlay();
       }
     } else if (action === 'choose-level' && state === 'menu') {
@@ -4754,6 +4801,14 @@
         }
         return;
       }
+      if (event.code === 'Digit1' || event.code === 'Numpad1' || event.key === '1') {
+        event.preventDefault();
+        if (!event.repeat) {
+          sfx.init();
+          toggleSmgActive();
+        }
+        return;
+      }
       return;
     }
 
@@ -4800,6 +4855,58 @@
   // Sub machine gun ability
   // -------------------------------------------------------------------------
 
+  function syncSmgCursor() {
+    if (!dom.game) return;
+    dom.game.classList.toggle('is-smg-armed', selectedAbilityId === 'smg');
+  }
+
+  function syncAbilityButton() {
+    if (!dom.abilityToggle) return;
+    const on = smgActive && selectedAbilityId === 'smg';
+    dom.abilityToggle.classList.toggle('is-on', on);
+    dom.abilityToggle.setAttribute('aria-pressed', String(on));
+    setText(dom.abilityToggleLabel, on ? 'SMG ON' : 'SMG OFF');
+  }
+
+  function stopSmgFiring() {
+    if (smgHeld && dom.game && smgPointerId !== null) {
+      try { dom.game.releasePointerCapture(smgPointerId); } catch (err) { /* ignore */ }
+    }
+    smgHeld = false;
+    smgPointerId = null;
+  }
+
+  function toggleSmgActive() {
+    if (state !== 'playing' && state !== 'fuse') return false;
+    if (selectedAbilityId !== 'smg') {
+      // Pressing 1 also selects the SMG ability during a run.
+      selectedAbilityId = 'smg';
+      syncSmgCursor();
+    }
+    smgActive = !smgActive;
+    if (!smgActive) stopSmgFiring();
+    sfx.init();
+    sfx.click();
+    const pp = playerPixel();
+    addFloater(
+      smgActive ? 'SMG ON' : 'SMG OFF',
+      pp.x,
+      pp.y - 48,
+      smgActive ? '#fff36a' : '#c7d0d8',
+      13,
+      0.8
+    );
+    showToast(
+      smgActive
+        ? 'SMG active — hold left mouse or touch to fire at your cursor. Press 1 to deactivate.'
+        : 'SMG deactivated — press 1 to activate it again.',
+      1800
+    );
+    updateSidePanel();
+    syncAbilityButton();
+    return smgActive;
+  }
+
   function pointerToGameScreen(event) {
     if (!dom.game) return null;
     const rect = dom.game.getBoundingClientRect();
@@ -4817,6 +4924,11 @@
     const aim = pointerToGameScreen(event);
     if (!aim) return;
     smgAim = aim;
+    if (smgActive === false) {
+      sfx.no();
+      showToast('SMG is inactive — press 1 to activate it first.', 1600);
+      return;
+    }
     if (smgAmmo <= 0) {
       sfx.no();
       showToast(`SMG empty — mine ${Math.max(1, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`, 1700);
@@ -4888,12 +5000,18 @@
   }
 
   function smgTipText() {
-    if (smgAmmo <= 0) {
-      return `SMG empty — mine ${Math.max(0, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`;
-    }
     const reload = smgAmmo < SMG_MAG_SIZE
       ? ` Reload: ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks mined.`
       : ` Reloads after mining ${SMG_RELOAD_BLOCKS} blocks.`;
+    if (!smgActive) {
+      if (smgAmmo <= 0) {
+        return `SMG OFF — out of ammo. Press 1 to activate; mine ${Math.max(0, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload.`;
+      }
+      return `SMG OFF — press 1 to activate. ${smgAmmo}/${SMG_MAG_SIZE} rounds.${reload}`;
+    }
+    if (smgAmmo <= 0) {
+      return `SMG empty — mine ${Math.max(0, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`;
+    }
     return `SMG ${smgAmmo}/${SMG_MAG_SIZE} rounds. Hold mouse/touch to fire at your cursor.${reload}`;
   }
 
@@ -4917,7 +5035,7 @@
   }
 
   function tryFireSmg() {
-    if (selectedAbilityId !== 'smg' || !player || !smgAim) return false;
+    if (selectedAbilityId !== 'smg' || !smgActive || !player || !smgAim) return false;
     if (state !== 'playing' && state !== 'fuse') return false;
     if (smgCooldown > 0) return false;
     if (smgAmmo <= 0) return false;
@@ -4956,13 +5074,20 @@
       for (const shot of playerShots) shot.life -= dt;
       playerShots = playerShots.filter((shot) => shot.life > 0);
     }
-    if (selectedAbilityId === 'smg' && smgHeld && smgCooldown <= 0 && smgAmmo > 0) {
+    if (selectedAbilityId === 'smg' && smgActive && smgHeld && smgCooldown <= 0 && smgAmmo > 0) {
       tryFireSmg();
     }
   }
 
   function bindEvents() {
     dom.overlay.addEventListener('click', onOverlayClick);
+    if (dom.abilityToggle) {
+      dom.abilityToggle.addEventListener('click', () => {
+        if (state !== 'playing' && state !== 'fuse') return;
+        toggleSmgActive();
+        focusFrame();
+      });
+    }
     dom.soundBtn.addEventListener('click', toggleSound);
     dom.pauseBtn.addEventListener('click', () => {
       if (state === 'paused') resumeGame();
@@ -6374,15 +6499,22 @@
       const k = clamp(shot.life / shot.maxLife, 0, 1);
       ctx.save();
       ctx.globalAlpha = k;
-      ctx.strokeStyle = '#c8f4ff';
-      ctx.lineWidth = 1.8;
+      // Bright yellow hitscan beam: a soft outer glow, then a hot core.
+      ctx.strokeStyle = 'rgba(255, 216, 64, 0.4)';
+      ctx.lineWidth = 5.5;
       ctx.beginPath();
       ctx.moveTo(shot.x1, shot.y1);
       ctx.lineTo(shot.x2, shot.y2);
       ctx.stroke();
-      ctx.fillStyle = '#fff1b8';
+      ctx.strokeStyle = SMG_TRACER_COLOR;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(shot.x1, shot.y1, 2.1, 0, Math.PI * 2);
+      ctx.moveTo(shot.x1, shot.y1);
+      ctx.lineTo(shot.x2, shot.y2);
+      ctx.stroke();
+      ctx.fillStyle = '#fffbd0';
+      ctx.beginPath();
+      ctx.arc(shot.x1, shot.y1, 2.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -6605,11 +6737,14 @@
           overlayKind: dom.overlay.dataset.kind || null,
           ability: selectedAbilityId,
           smg: {
+            active: smgActive,
             cooldown: smgCooldown,
             held: smgHeld,
             aim: smgAim ? { x: smgAim.x, y: smgAim.y } : null,
             shots: smgShotsFired,
             tracers: playerShots.length,
+            tracerColor: SMG_TRACER_COLOR,
+            hitscan: true,
             ammo: smgAmmo,
             magSize: SMG_MAG_SIZE,
             minedSinceReload: smgMinedSinceReload,

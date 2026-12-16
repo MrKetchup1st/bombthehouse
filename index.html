@@ -141,10 +141,15 @@
                     </button>
                   </div>
                 </div>
-                <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause</p>
+                <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause · in-run <kbd>1</kbd> toggles SMG</p>
               </div>
             </div>
           </div>
+
+          <button class="ability-toggle" id="abilityToggle" type="button" data-action="toggle-smg" aria-pressed="false" title="Toggle SMG (1)">
+            <span class="ability-toggle-key" aria-hidden="true">1</span>
+            <span id="abilityToggleLabel">SMG OFF</span>
+          </button>
 
           <div class="toast" id="toast" role="status" aria-live="polite"></div>
         </div>
