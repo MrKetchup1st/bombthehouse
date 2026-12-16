@@ -49,12 +49,11 @@
   const EXPLOSION_DELAY = 2.35;
   // Level 2+ surveillance. Cameras scan the top six underground rows within
   // eight blocks of their post; seeing the player calls the police immediately.
-  // Their alert bars still drain after the player leaves.
+  // The alert bar is full only while the camera has the player in view.
   const CAMERA_FIRST_COL = 50;
   const CAMERA_SPACING = 100;
   const CAMERA_SCAN_RADIUS = 8;
   const CAMERA_SCAN_DEPTH = 6;
-  const CAMERA_DECAY_TIME = 10;
   const CAMERA_HOUSE_CLEARANCE = 12;
   // Cameras slow both walking through old tunnel and digging new soil.
   const CAMERA_SLOW_FACTOR = 0.75;
@@ -4303,7 +4302,7 @@
         cam.progress = 1;
         if (!policeCalled) callPolice(cam);
       } else {
-        cam.progress = Math.max(0, cam.progress - dt / CAMERA_DECAY_TIME);
+        cam.progress = 0;
       }
     }
   }
