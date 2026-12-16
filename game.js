@@ -89,6 +89,7 @@
   const CAR_APPROACH_DISTANCE = TILE * 12;
   const CAR_FALL_ACCEL = 900;
   const CAR_FALL_EXPLODE_DISTANCE = TILE * 2;
+  const CAR_HOUSE_FALLBACK_DISTANCE = 50;
   // Terrain is rendered lazily in small chunks instead of one 40,000px canvas.
   const CHUNK_COLS = 8;
   const CHUNK_ROWS = 8;
@@ -4396,10 +4397,10 @@
     return clamp(base, 0, mapCols() - 1);
   }
 
-  function carParkingBlocked(col, strict) {
+  function carParkingBlocked(col, strict, allowHouse = false) {
     if (col < 0 || col >= mapCols()) return true;
     if (player && player.cx === col) return true;
-    if (col >= currentLevel.houseLeft - 1 && col <= currentLevel.houseRight + 1) return true;
+    if (!allowHouse && col >= currentLevel.houseLeft - 1 && col <= currentLevel.houseRight + 1) return true;
     if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
     if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
     if (currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed && cam.col === col)) return true;
@@ -4411,15 +4412,44 @@
     return false;
   }
 
+  function chooseAtHouseParkingColumn() {
+    const { houseLeft, houseRight } = currentLevel;
+    const anchor = clamp(player.cx, houseLeft, houseRight);
+    const columns = [];
+    for (let col = houseLeft; col <= houseRight; col++) columns.push(col);
+    columns.sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor) || a - b);
+    for (const col of columns) {
+      if (!carParkingBlocked(col, false, true)) return col;
+    }
+    return anchor;
+  }
+
   function chooseCarParkingColumn(wave) {
     if (!player) return 0;
+    // Cars belong on the house side of the player. If the player is within
+    // 50 blocks of the nearest house edge, fall back to a column at the house.
+    const { houseLeft, houseRight } = currentLevel;
+    const leftOfHouse = player.cx < houseLeft;
+    const rightOfHouse = player.cx > houseRight;
+    const distanceToHouse = leftOfHouse
+      ? houseLeft - player.cx
+      : rightOfHouse
+        ? player.cx - houseRight
+        : 0;
+    if (distanceToHouse <= CAR_HOUSE_FALLBACK_DISTANCE) return chooseAtHouseParkingColumn();
+
+    const dir = leftOfHouse ? 1 : -1;
     const tier = Math.floor((wave - POLICE_CAR_FIRST_WAVE) / 2);
-    const side = (wave - POLICE_CAR_FIRST_WAVE) % 2 === 0 ? -1 : 1;
-    const base = clamp(player.cx + side * (6 + tier * 4), 0, mapCols() - 1);
+    const minCol = dir > 0 ? player.cx + 1 : houseRight + 2;
+    const maxCol = dir > 0 ? houseLeft - 2 : player.cx - 1;
+    if (minCol > maxCol) return chooseAtHouseParkingColumn();
+    const base = clamp(player.cx + dir * (6 + tier * 4), minCol, maxCol);
+    const reach = Math.max(base - minCol, maxCol - base);
     for (const strict of [true, false]) {
-      for (let d = 0; d < 40; d++) {
+      for (let d = 0; d <= reach; d++) {
         const candidates = d === 0 ? [base] : [base + d, base - d];
         for (const col of candidates) {
+          if (col < minCol || col > maxCol) continue;
           if (carParkingBlocked(col, strict)) continue;
           return col;
         }
@@ -5467,6 +5497,8 @@
             copChargeCooldown: COP_CHARGE_COOLDOWN,
           },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
+          houseLeft: currentLevel ? currentLevel.houseLeft : null,
+          houseRight: currentLevel ? currentLevel.houseRight : null,
           name: currentLevel ? currentLevel.name : '',
           player: player ? { cx: player.cx, cy: player.cy, moving: player.moving, facing: player.facing } : null,
           targets: currentLevel ? currentLevel.targets.map((t) => ({ x: t.x, y: t.y, planted: t.planted })) : [],
