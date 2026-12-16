@@ -65,6 +65,7 @@ A few things worth knowing:
 - **Loot pays coins.** Gold is worth 1 coin and a diamond 3 coins. The coins are banked when the house is cleared; if health reaches zero before that, the unbanked loot grants nothing. Banked coins persist across runs and reloads.
 - **A singed getaway** costs 10 health and the clear bonus, but the house still comes down. Surviving a house restores you to 50 health for the next one.
 - **Retries are free.** Restarting a house from pause costs no health and keeps your current health; it resets the house layout and forfeits its unbanked loot.
+- **Bailing out.** Press **M** (or choose **Main menu** from the pause overlay) to return to the title. This abandons the current house and forfeits unbanked loot; banked coins and the best score stay.
 
 ### Cameras and police
 
@@ -105,7 +106,8 @@ Dirt and loose loot no longer add score. Loot coins are banked when the house co
 | `W A S D` / arrow keys | Dig and move |
 | `Space` | Plant a charge while standing on a weak spot |
 | `P` / `Esc` | Pause or resume |
-| `M` | Mute / unmute sound |
+| `M` | Return to the main menu |
+| Top-bar **Sound** button | Mute / unmute sound |
 | On-screen D-pad | Hold to dig (touch devices / narrow screens) |
 | On-screen **Plant charge** | Plant a charge while standing on a weak spot |
 
@@ -142,7 +144,7 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 - **Houses:** Each house is pre-rendered to its own small offscreen layer covering just the house. On detonation that layer is sliced into source rectangles that become physics-driven debris.
 - **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. The single weak spot sits centered under the house. The rock layout is validated with a breadth-first search so the weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.
-- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, the title-menu Abilities strip, the level picker, 1,000-to-2,000-block map transitions, a 50-health bar with no heart display, free house restarts that keep current health, unsafe-blast health loss, dirt giving no score, delayed coin banking on wins, no coin bank on a loss, coin persistence, officer charges that clear exactly ten horizontal blocks, no officer charges while digging downward, measured 5-bullet/second officer fire while standing still, measured 10-bullet/second minigun fire, per-bullet health damage, fuse escapes, timer-free play, yellow camera-range marking, camera destruction, measured camera-slowdown digging and walking, immediate audio muting of active sources and muted planting/explosions, increasing police waves, police-car arrivals, falls, explosions and stuns, aiming turret tracking, camera scanning and call timers, police line-of-sight fire, game over, and 12-level progression.
+- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, the title-menu Abilities strip, the M-key and pause-menu returns to the main menu, the level picker, 1,000-to-2,000-block map transitions, a 50-health bar with no heart display, free house restarts that keep current health, unsafe-blast health loss, dirt giving no score, delayed coin banking on wins, no coin bank on a loss, coin persistence, officer charges that clear exactly ten horizontal blocks, no officer charges while digging downward, measured 5-bullet/second officer fire while standing still, measured 10-bullet/second minigun fire, per-bullet health damage, fuse escapes, timer-free play, yellow camera-range marking, camera destruction, measured camera-slowdown digging and walking, immediate audio muting of active sources and muted planting/explosions, increasing police waves, police-car arrivals, falls, explosions and stuns, aiming turret tracking, camera scanning and call timers, police line-of-sight fire, game over, and 12-level progression.
 
 ### Project layout
 

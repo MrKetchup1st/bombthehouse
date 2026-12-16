@@ -3525,6 +3525,19 @@
     mountOverlay(menuHTML(), 'menu');
   }
 
+  function returnToMainMenu() {
+    if (state === 'menu') {
+      if (dom.overlay.dataset.kind !== 'menu') openMenuOverlay();
+      return;
+    }
+    pausedFrom = null;
+    state = 'menu';
+    score = 0;
+    housesDemolished = 0;
+    loadLevelData(1, false);
+    openMenuOverlay();
+  }
+
   function openLevelSelectOverlay() {
     mountOverlay(levelSelectHTML(), 'levelselect');
   }
@@ -3667,10 +3680,11 @@
     return `
       <p class="overlay-kicker">Taking five</p>
       <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Paused.</h2>
-      <p class="overlay-lead">Take your time. Your tunnel will wait.</p>
+      <p class="overlay-lead">Take your time. Your tunnel will wait. Press M for the main menu.</p>
       <div class="overlay-actions">
         <button class="btn btn-primary" type="button" data-action="resume" data-primary>Resume digging</button>
         <button class="btn btn-ghost" type="button" data-action="restart">Restart house</button>
+        <button class="btn btn-ghost" type="button" data-action="mainmenu">Main menu</button>
       </div>
     `;
   }
@@ -3752,6 +3766,8 @@
       resumeGame();
     } else if (action === 'restart' && state === 'paused') {
       restartHouseFromPause();
+    } else if (action === 'mainmenu' && state === 'paused') {
+      returnToMainMenu();
     } else if (action === 'newrun' && state === 'gameover') {
       startNewRun();
     }
@@ -4127,6 +4143,12 @@
   function onKeyDown(event) {
     const active = state === 'playing' || state === 'fuse';
 
+    if (event.code === 'KeyM' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      if (!event.repeat) returnToMainMenu();
+      return;
+    }
+
     if (event.code === 'KeyP' || event.code === 'Escape') {
       if (state === 'paused') {
         event.preventDefault();
@@ -4138,11 +4160,6 @@
         pauseGame();
         return;
       }
-      return;
-    }
-
-    if (event.code === 'KeyM' && !isInteractiveTarget(event.target)) {
-      toggleSound();
       return;
     }
 
