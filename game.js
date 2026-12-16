@@ -48,7 +48,8 @@
   const DIG_TIME = 0.135;
   const EXPLOSION_DELAY = 2.35;
   // Level 2+ surveillance. Cameras scan the top six underground rows within
-  // eight blocks of their post; a full bar calls the police after one minute.
+  // eight blocks of their post; a full bar calls the police. The response
+  // countdown is shortened by cameras and the helicopter.
   const CAMERA_FIRST_COL = 50;
   const CAMERA_SPACING = 100;
   const CAMERA_SCAN_RADIUS = 8;
@@ -60,8 +61,10 @@
   const CAMERA_SLOW_FACTOR = 0.75;
   const POLICE_DELAY = 60;
   const POLICE_WAVE_INTERVAL = 60;
+  const CAMERA_POLICE_TIMER_RATE = 1.1;
   const POLICE_CAR_FIRST_WAVE = 2;
   const POLICE_CAR_STUN_TIME = 2;
+  const POLICE_CAR_SUMMON_INTERVAL = 10;
   const COP_SIGHT_RANGE = 9;
   const COP_DIG_TIME = 0.24;
   const COP_WALK_TIME = 0.12;
@@ -76,12 +79,16 @@
   const HELI_OFFSET_X = 96;
   const HELI_GUN_PIVOT_X = -15;
   const HELI_GUN_PIVOT_Y = 4;
-  const HELI_GUN_LENGTH = 26;
+  const HELI_GUN_LENGTH = 34;
+  const HELI_GUN_BARRELS = 6;
+  const HELI_GUN_DEPLOY_TIME = 1.2;
   const HELI_GUN_REST_ANGLE = Math.PI / 4;
   const HELI_GUN_SWIVEL = Math.PI / 12;
   const HELI_GUN_MIN_ANGLE = HELI_GUN_REST_ANGLE - HELI_GUN_SWIVEL;
   const HELI_GUN_MAX_ANGLE = HELI_GUN_REST_ANGLE + HELI_GUN_SWIVEL;
   const HELI_SHOT_INTERVAL = 0.1;
+  const HELI_OFFICER_SPEED_BUFF = 1.2;
+  const HELI_POLICE_TIMER_RATE = 2;
   const POLICE_HIT_FEEDBACK_COOLDOWN = 0.12;
   // Police cars drive in from off-screen, then rest on the surface until the
   // tile under them is dug out. Two blocks of falling sets them off.
@@ -225,9 +232,9 @@
     'Any tile outside the red blast zones is safe when the fuse hits zero.',
     'Bombs are planted on the weak spot only. Stand right on the glowing target to plant one.',
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
-    'A full camera bar calls the cops; they arrive in one minute.',
+    'A full camera bar calls the cops. Intact cameras and the helicopter shorten the countdown.',
     'Cops shoot on sight. Each hit costs 1 health.',
-    'The police helicopter only fires while you are at the surface.',
+    'The police helicopter only fires while you are at the surface; on wave 1 it only spotlights.',
   ];
 
   const ABILITIES = [
@@ -4302,7 +4309,7 @@
     policeTimer = POLICE_DELAY;
     cam.progress = 1;
     sfx.police();
-    showToast('Camera tripped — police are on the way. You have one minute.', 3200);
+    showToast('Camera tripped — police are on the way.', 3200);
     updatePoliceHud();
   }
 
@@ -4366,6 +4373,7 @@
       shotTimer: 1.0,
       shotsFired: 0,
       gunAngle: HELI_GUN_REST_ANGLE,
+      gunDeploy: 0,
       spin: 0,
       muzzleFlash: 0,
     };
@@ -4412,12 +4420,28 @@
     return false;
   }
 
+  function carParkingSupportIntact(col) {
+    return col >= 0 && col < mapCols() && !currentLevel.dug[GROUND_ROW][col];
+  }
+
   function chooseAtHouseParkingColumn() {
     const { houseLeft, houseRight } = currentLevel;
     const anchor = clamp(player.cx, houseLeft, houseRight);
     const columns = [];
     for (let col = houseLeft; col <= houseRight; col++) columns.push(col);
     columns.sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor) || a - b);
+    for (const col of columns) {
+      if (carParkingSupportIntact(col) && !carParkingBlocked(col, false, true)) return col;
+    }
+    // If the footprint has no intact parking tile, stay as close to the house
+    // as possible on solid ground rather than dropping a car into a hole.
+    for (let d = 1; d <= 12; d++) {
+      for (const col of [houseLeft - d, houseRight + d]) {
+        if (col < 0 || col >= mapCols()) continue;
+        if (!carParkingSupportIntact(col) || carParkingBlocked(col, false)) continue;
+        return col;
+      }
+    }
     for (const col of columns) {
       if (!carParkingBlocked(col, false, true)) return col;
     }
@@ -4450,6 +4474,7 @@
         const candidates = d === 0 ? [base] : [base + d, base - d];
         for (const col of candidates) {
           if (col < minCol || col > maxCol) continue;
+          if (!strict && !carParkingSupportIntact(col)) continue;
           if (carParkingBlocked(col, strict)) continue;
           return col;
         }
@@ -4473,9 +4498,27 @@
       speed: CAR_DRIVE_SPEED,
       vy: 0,
       exploded: false,
+      summonTimer: POLICE_CAR_SUMMON_INTERVAL,
+      summoned: 0,
     };
     policeCars.push(car);
     return car;
+  }
+
+  function chooseCarSummonColumn(car) {
+    for (let d = 1; d <= 12; d++) {
+      for (const col of [car.col + d, car.col - d]) {
+        if (col < 0 || col >= mapCols()) continue;
+        if (!copSpawnBlocked(col)) return col;
+      }
+    }
+    return clamp(car.col, 0, mapCols() - 1);
+  }
+
+  function summonCopFromCar(car) {
+    const col = chooseCarSummonColumn(car);
+    makeCop(col, 0.35);
+    car.summoned++;
   }
 
   function startPoliceWave() {
@@ -4664,6 +4707,10 @@
     }
   }
 
+  function officerSpeedBuff() {
+    return heli ? HELI_OFFICER_SPEED_BUFF : 1;
+  }
+
   function updateCops(dt) {
     if (policeStunTimer > 0) {
       for (const cop of policeUnits) {
@@ -4673,6 +4720,7 @@
       }
       return;
     }
+    const speed = officerSpeedBuff();
     for (const cop of policeUnits) {
       cop.chargeCooldown = Math.max(0, cop.chargeCooldown - dt);
       cop.shootTimer = Math.max(0, cop.shootTimer - dt);
@@ -4697,7 +4745,7 @@
       } else {
         cop.firing = false;
         cop.sightTime = 0;
-        cop.moveTimer -= dt;
+        cop.moveTimer -= dt * speed;
         if (cop.moveTimer <= 0) {
           const next = copNextStep(cop);
           if (next && next.horizontal && !currentLevel.dug[next.y][next.x] && cop.chargeCooldown <= 0) {
@@ -4743,10 +4791,22 @@
     const aim = heliGunAim(0);
     heli.gunAngle = aim.angle;
     const surfaced = player.cy <= GROUND_ROW;
-    heli.spin = (heli.spin + dt * (surfaced ? 30 : 7)) % (Math.PI * 2);
+    const armed = policeWave >= 2;
+    if (armed) {
+      heli.gunDeploy = Math.min(1, heli.gunDeploy + dt / HELI_GUN_DEPLOY_TIME);
+    } else {
+      heli.gunDeploy = 0;
+    }
+    const ready = armed && heli.gunDeploy >= 1;
+    const spinRate = ready ? (surfaced ? 34 : 8) : armed ? 24 : 0;
+    heli.spin = (heli.spin + dt * spinRate) % (Math.PI * 2);
     heli.muzzleFlash = Math.max(0, heli.muzzleFlash - dt);
-    if (surfaced) {
+    if (armed) {
       heli.shotTimer -= dt;
+    } else {
+      heli.shotTimer = Math.max(heli.shotTimer, HELI_SHOT_INTERVAL * 2);
+    }
+    if (ready && surfaced) {
       let fired = 0;
       while (heli.shotTimer <= 0 && fired < 2) {
         heli.shotTimer += HELI_SHOT_INTERVAL;
@@ -4755,7 +4815,7 @@
         firePoliceShot(aim.muzzleX, aim.muzzleY);
         fired++;
       }
-    } else {
+    } else if (ready) {
       heli.shotTimer = Math.max(heli.shotTimer, 0.25);
     }
   }
@@ -4796,6 +4856,11 @@
       const supported = supportRow < ROWS && !currentLevel.dug[supportRow][car.col];
       if (supported) {
         car.vy = 0;
+        car.summonTimer -= dt;
+        if (car.summonTimer <= 0) {
+          car.summonTimer += POLICE_CAR_SUMMON_INTERVAL;
+          summonCopFromCar(car);
+        }
         continue;
       }
       car.vy += CAR_FALL_ACCEL * dt;
@@ -4815,18 +4880,28 @@
     policeShots = policeShots.filter((shot) => shot.life > 0);
   }
 
+  function policeTimerRate() {
+    let rate = 1;
+    if (currentLevel && currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed)) {
+      rate *= CAMERA_POLICE_TIMER_RATE;
+    }
+    if (heli) rate *= HELI_POLICE_TIMER_RATE;
+    return rate;
+  }
+
   function updatePolice(dt) {
     if (policeHurtFxCooldown > 0) policeHurtFxCooldown = Math.max(0, policeHurtFxCooldown - dt);
     if (policeStunTimer > 0) policeStunTimer = Math.max(0, policeStunTimer - dt);
     if (!policeCalled) return;
+    const timerRate = policeTimerRate();
     if (!policeArrived) {
-      policeTimer = Math.max(0, policeTimer - dt);
+      policeTimer = Math.max(0, policeTimer - dt * timerRate);
       if (policeTimer <= 0) {
         policeTimer = 0;
         arrivePolice();
       }
     } else {
-      policeWaveTimer = Math.max(0, policeWaveTimer - dt);
+      policeWaveTimer = Math.max(0, policeWaveTimer - dt * timerRate);
       if (policeWaveTimer <= 0) startPoliceWave();
       updatePoliceCars(dt);
       updateCops(dt);
@@ -4962,6 +5037,118 @@
     }
   }
 
+  function drawHeliMinigun(deploy, gun) {
+    const d = clamp(deploy, 0, 1);
+    const length = HELI_GUN_LENGTH * d;
+    ctx.save();
+    ctx.translate(HELI_GUN_PIVOT_X, HELI_GUN_PIVOT_Y);
+
+    // The chin bay. At wave 1 it is closed; the gun assembly slides out from
+    // this mount once the helicopter arms on wave 2.
+    fillRoundRect(ctx, -4.8, -3.7, 11.6, 7.4, 2.6, '#142035');
+    ctx.strokeStyle = '#0b1321';
+    ctx.lineWidth = 1;
+    roundRectPath(ctx, -4.8, -3.7, 11.6, 7.4, 2.6);
+    ctx.stroke();
+    if (d <= 0) {
+      fillRoundRect(ctx, -3.4, -2.5, 8.8, 5, 1.8, '#1c2b45');
+      ctx.fillStyle = 'rgba(190, 210, 240, 0.22)';
+      ctx.fillRect(-2.4, -1.6, 6.8, 0.85);
+      ctx.restore();
+      return;
+    }
+
+    ctx.rotate(-gun.angle);
+    const barrels = [];
+    for (let i = 0; i < HELI_GUN_BARRELS; i++) {
+      const phase = heli.spin + i * (Math.PI * 2 / HELI_GUN_BARRELS);
+      barrels.push({ y: Math.sin(phase) * 3.05, depth: Math.cos(phase) });
+    }
+    barrels.sort((a, b) => a.depth - b.depth);
+
+    const barrelWidth = Math.max(0.8, length - 6.5);
+    // Central shaft, visible between the revolving barrels.
+    fillRoundRect(ctx, -length, -0.85, barrelWidth, 1.7, 0.85, '#4a5462');
+    for (const barrel of barrels) {
+      const shade = barrel.depth > 0.35
+        ? '#b8c2cf'
+        : barrel.depth > -0.35
+          ? '#818c9c'
+          : '#4e5968';
+      fillRoundRect(ctx, -length, barrel.y - 1.0, barrelWidth, 2.0, 1.0, shade);
+      if (barrel.depth > 0.2) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+        ctx.fillRect(-length + 2, barrel.y - 0.78, Math.max(0, barrelWidth - 4), 0.5);
+      }
+    }
+
+    if (length > 5) {
+      // Two support clamps, then the muzzle bracket and its rotating muzzles.
+      for (const rx of [-length * 0.82, -length * 0.5]) {
+        fillRoundRect(ctx, rx - 1.25, -4.55, 2.5, 9.1, 1.15, '#303843');
+        ctx.strokeStyle = '#111821';
+        ctx.lineWidth = 0.8;
+        roundRectPath(ctx, rx - 1.25, -4.55, 2.5, 9.1, 1.15);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(226, 235, 248, 0.28)';
+        ctx.fillRect(rx - 0.55, -4.1, 0.75, 8.2);
+      }
+      fillRoundRect(ctx, -length - 2.2, -5.0, 3.3, 10, 1.35, '#3b444f');
+      ctx.strokeStyle = '#121922';
+      ctx.lineWidth = 0.9;
+      roundRectPath(ctx, -length - 2.2, -5.0, 3.3, 10, 1.35);
+      ctx.stroke();
+      ctx.fillStyle = '#121922';
+      for (const barrel of barrels) {
+        ctx.beginPath();
+        ctx.arc(-length - 1.1, barrel.y, 0.82, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Rotor housing / motor at the mounting end.
+    fillRoundRect(ctx, -13.2, -5.8, 13.2, 11.6, 3.4, '#4b5461');
+    ctx.strokeStyle = '#141b24';
+    ctx.lineWidth = 1.15;
+    roundRectPath(ctx, -13.2, -5.8, 13.2, 11.6, 3.4);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(228, 237, 250, 0.2)';
+    ctx.fillRect(-12.2, -5.1, 11.2, 1.35);
+    ctx.fillStyle = 'rgba(7, 12, 20, 0.45)';
+    ctx.fillRect(-9.6, -4.7, 1, 9.4);
+    ctx.fillStyle = '#2c343f';
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#151c26';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(226, 235, 248, 0.22)';
+    ctx.beginPath();
+    ctx.arc(-0.8, -1.2, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (heli.muzzleFlash > 0) {
+      const k = clamp(heli.muzzleFlash / 0.07, 0, 1);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(-length - 5.5, 0);
+      ctx.fillStyle = `rgba(255, 219, 130, ${0.85 * k})`;
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-2, -7 * k);
+      ctx.lineTo(-9, 0);
+      ctx.lineTo(-2, 7 * k);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.6 * k, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function drawHelicopter(t) {
     if (!heli || !player) return;
     const pp = playerPixel();
@@ -5061,57 +5248,9 @@
     ctx.lineTo(41 + tailBlade, -5 + tailBlade * 0.8);
     ctx.stroke();
 
-    // Chin minigun: a rotating four-barrel gatling cluster.
-    ctx.save();
-    ctx.translate(HELI_GUN_PIVOT_X, HELI_GUN_PIVOT_Y);
-    ctx.fillStyle = '#18243a';
-    ctx.beginPath();
-    ctx.arc(0, 0, 4.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.rotate(-gun.angle);
-    const barrels = [];
-    for (let i = 0; i < 4; i++) {
-      const phase = (heli.spin || 0) + i * Math.PI * 0.5;
-      barrels.push({ y: Math.sin(phase) * 2.5, depth: Math.cos(phase) });
-    }
-    barrels.sort((a, b) => a.depth - b.depth);
-    for (const barrel of barrels) {
-      const shade = barrel.depth > 0 ? '#7387aa' : '#2a3856';
-      fillRoundRect(ctx, -HELI_GUN_LENGTH, barrel.y - 1.05, HELI_GUN_LENGTH - 10, 2.1, 1.05, shade);
-    }
-    // Front muzzle plate and the motor housing behind the barrels.
-    ctx.fillStyle = '#0d1524';
-    ctx.fillRect(-HELI_GUN_LENGTH - 2.2, -4.1, 3.4, 8.2);
-    fillRoundRect(ctx, -15, -5.4, 13, 10.8, 3.2, '#1b2942');
-    ctx.strokeStyle = '#0d1524';
-    ctx.lineWidth = 1.1;
-    roundRectPath(ctx, -15, -5.4, 13, 10.8, 3.2);
-    ctx.stroke();
-    ctx.fillStyle = '#0d1524';
-    ctx.beginPath();
-    ctx.arc(0, 0, 2.1, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(207, 224, 255, 0.4)';
-    ctx.fillRect(-HELI_GUN_LENGTH + 4, -1.4, HELI_GUN_LENGTH - 14, 0.8);
-    if (heli.muzzleFlash > 0) {
-      const k = clamp(heli.muzzleFlash / 0.07, 0, 1);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.translate(-HELI_GUN_LENGTH - 5, 0);
-      ctx.fillStyle = `rgba(255, 219, 130, ${0.85 * k})`;
-      ctx.beginPath();
-      ctx.moveTo(8, 0);
-      ctx.lineTo(-2, -7 * k);
-      ctx.lineTo(-9, 0);
-      ctx.lineTo(-2, 7 * k);
-      ctx.closePath();
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.6 * k, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    ctx.restore();
+    // Retractable chin gatling. The bay is closed on wave 1, then the
+    // six-barrel assembly extends outward after the helicopter arms.
+    drawHeliMinigun(heli.gunDeploy || 0, gun);
 
     // Label.
     ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
@@ -5495,6 +5634,11 @@
             copChargeReach: COP_CHARGE_REACH,
             copChargeFuse: COP_CHARGE_FUSE,
             copChargeCooldown: COP_CHARGE_COOLDOWN,
+            carSummonInterval: POLICE_CAR_SUMMON_INTERVAL,
+            heliGunDeploy: HELI_GUN_DEPLOY_TIME,
+            cameraPoliceTimerRate: CAMERA_POLICE_TIMER_RATE,
+            heliPoliceTimerRate: HELI_POLICE_TIMER_RATE,
+            heliOfficerSpeedBuff: HELI_OFFICER_SPEED_BUFF,
           },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
           houseLeft: currentLevel ? currentLevel.houseLeft : null,
@@ -5537,9 +5681,12 @@
             wave: policeWave,
             waveTimer: policeWaveTimer,
             stunTimer: policeStunTimer,
+            timerRate: policeTimerRate(),
+            officerSpeedBuff: officerSpeedBuff(),
             cops: policeUnits.map((cop) => ({
               x: cop.x,
               y: cop.y,
+              moveTimer: cop.moveTimer,
               sight: cop.sight,
               firing: cop.firing,
               shots: cop.shotsFired,
@@ -5557,11 +5704,18 @@
               arriving: car.arriving,
               vy: car.vy,
               fall: car.y - car.baseY,
+              support: carParkingSupportIntact(car.col),
+              summonTimer: car.summonTimer,
+              summoned: car.summoned,
             })),
             heli: heli ? {
               x: heli.x,
               shots: heli.shotsFired,
               gunAngleDeg: heli.gunAngle * 180 / Math.PI,
+              gunDeploy: heli.gunDeploy,
+              armed: policeWave >= 2,
+              ready: policeWave >= 2 && heli.gunDeploy >= 1,
+              shotTimer: heli.shotTimer,
               spin: heli.spin,
               muzzleFlash: heli.muzzleFlash,
             } : null,
@@ -5589,6 +5743,10 @@
       },
       setPoliceWaveTimer(seconds) {
         if (policeArrived && Number.isFinite(Number(seconds))) policeWaveTimer = Math.max(0, Number(seconds));
+      },
+      setCarSummonTimer(seconds, index = 0) {
+        const car = policeCars[index];
+        if (car && Number.isFinite(Number(seconds))) car.summonTimer = Math.max(0, Number(seconds));
       },
       dig(x, y) {
         return debugDig(x, y);
