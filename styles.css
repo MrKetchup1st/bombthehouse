@@ -677,6 +677,58 @@ canvas {
   line-height: 1.5;
 }
 
+.level-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  width: min(100%, 430px);
+  margin-top: 2px;
+}
+
+.level-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 43px;
+  padding: 8px 4px;
+  border: 1px solid rgba(255, 236, 210, 0.16);
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
+  color: var(--cream);
+  font-family: var(--font-display);
+  font-size: clamp(16px, 2.2cqw, 22px);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.level-btn:hover {
+  border-color: rgba(255, 168, 92, 0.65);
+  background: linear-gradient(180deg, rgba(255, 154, 82, 0.24), rgba(255, 93, 35, 0.12));
+  transform: translateY(-1px);
+}
+
+.level-btn:focus-visible {
+  outline: 2px solid #ffb347;
+  outline-offset: 2px;
+}
+
+.level-btn:active {
+  transform: translateY(1px);
+}
+
+.level-preview {
+  min-height: 1.4em;
+  margin: 0;
+  color: var(--orange-2);
+  font-size: clamp(11px, 1.5cqw, 13px);
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+
 kbd {
   display: inline-flex;
   align-items: center;
@@ -1523,6 +1575,22 @@ kbd {
 
   .overlay-actions {
     gap: 8px;
+  }
+
+  .level-grid {
+    gap: 5px;
+    width: 100%;
+  }
+
+  .level-btn {
+    min-height: 36px;
+    padding: 7px 2px;
+    border-radius: 9px;
+    font-size: 16px;
+  }
+
+  .level-preview {
+    font-size: 10.5px;
   }
 
   .result-grid {

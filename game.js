@@ -31,6 +31,7 @@
   // The house waits at the far right end of the map, with a little open ground
   // on the other side of it. The long tunnel from the entrance is the point.
   const HOUSE_END_MARGIN = 6;
+  const LEVEL_SELECT_COUNT = 12;
   const MAX_HEARTS = 3;
   const FUSE_TIME = 5.5;
   const BLAST_RADIUS = 4.25;
@@ -223,6 +224,20 @@
       }
     }
     return out;
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function levelDisplayName(number) {
+    const base = HOUSE_STYLES[(number - 1) % HOUSE_STYLES.length];
+    const cycle = Math.floor((number - 1) / HOUSE_STYLES.length);
+    return cycle > 0 ? `${base.name} — Mark ${roman(cycle + 1)}` : base.name;
   }
 
   function byId(id) {
@@ -508,7 +523,7 @@
     const widthBonus = Math.min(2, Math.max(0, Math.round((COLS - 24) / 12)));
 
     const style = Object.assign({}, base);
-    const name = cycle > 0 ? `${base.name} — Mark ${roman(cycle + 1)}` : base.name;
+    const name = levelDisplayName(number);
     const description = cycle > 0
       ? `${base.desc} It is back, and the foundation is still questionable.`
       : base.desc;
@@ -3399,11 +3414,23 @@
     mountOverlay(menuHTML(), 'menu');
   }
 
-  function startNewRun() {
+  function openLevelSelectOverlay() {
+    mountOverlay(levelSelectHTML(), 'levelselect');
+  }
+
+  function showLevelStartToast(number) {
+    if (currentLevel && currentLevel.cameras && currentLevel.cameras.length) {
+      showToast(`House ${pad2(number)} — head right and stay deep to evade the cameras.`, 3000);
+    } else {
+      showToast(`House ${pad2(number)} — head right and dig toward the house.`, 2600);
+    }
+  }
+
+  function startAtLevel(number) {
     sfx.init();
     score = 0;
     housesDemolished = 0;
-    loadLevelData(1, false);
+    loadLevelData(number, false);
     state = 'playing';
     snapCamera();
     hideOverlay();
@@ -3413,7 +3440,11 @@
     refreshStanding();
     syncTouchControls();
     focusFrame();
-    showToast('House 01 — head right and dig toward the house.', 2600);
+    showLevelStartToast(number);
+  }
+
+  function startNewRun() {
+    startAtLevel(1);
   }
 
   function advanceLevel() {
@@ -3430,22 +3461,33 @@
     syncTouchControls();
     focusFrame();
     snapCamera();
-    if (currentLevel.cameras && currentLevel.cameras.length) {
-      showToast(`House ${pad2(nextNumber)} — head right and stay deep to evade the cameras.`, 3000);
-    } else {
-      showToast(`House ${pad2(nextNumber)} — head right and dig toward the house.`, 2600);
-    }
+    showLevelStartToast(nextNumber);
   }
 
   // -------------------------------------------------------------------------
   // Overlays
   // -------------------------------------------------------------------------
 
+  function bindLevelPreview() {
+    const buttons = dom.overlayCard.querySelectorAll('.level-btn');
+    const preview = dom.overlayCard.querySelector('#levelPreview');
+    if (!buttons.length || !preview) return;
+    const show = (button) => {
+      preview.textContent = `${pad2(Number(button.dataset.level))} — ${button.dataset.name}`;
+    };
+    for (const button of buttons) {
+      button.addEventListener('mouseenter', () => show(button));
+      button.addEventListener('focus', () => show(button));
+    }
+    show(buttons[0]);
+  }
+
   function mountOverlay(html, kind) {
     hideToast();
     dom.overlayCard.innerHTML = html;
     dom.overlay.dataset.kind = kind;
     dom.overlay.hidden = false;
+    if (kind === 'levelselect') bindLevelPreview();
     const focusPrimary = () => {
       if (dom.overlay.hidden) return;
       const primary = dom.overlay.querySelector('[data-primary]');
@@ -3464,9 +3506,32 @@
       <h2 class="overlay-title" id="overlayTitle"><span class="title-accent">Bomb</span><span class="title-line">the House</span></h2>
       <p class="overlay-lead">Dig beneath the house, plant a charge on its weak spot, and get clear before the fuse burns down.</p>
       <div class="overlay-actions">
-        <button class="btn btn-primary" type="button" data-action="start" data-primary>Start digging <span class="btn-arrow" aria-hidden="true">→</span></button>
+        <button class="btn btn-primary" type="button" data-action="start" data-primary>Play <span class="btn-arrow" aria-hidden="true">→</span></button>
       </div>
       <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause</p>
+    `;
+  }
+
+  function levelSelectHTML() {
+    const buttons = [];
+    for (let n = 1; n <= LEVEL_SELECT_COUNT; n++) {
+      const name = levelDisplayName(n);
+      const safeName = escapeHtml(name);
+      buttons.push(
+        `<button class="level-btn" type="button" data-action="choose-level" data-level="${n}" data-name="${safeName}" title="Level ${n}: ${safeName}" aria-label="Level ${n}: ${safeName}"${n === 1 ? ' data-primary' : ''}>${pad2(n)}</button>`
+      );
+    }
+    return `
+      <p class="overlay-kicker">Choose a house</p>
+      <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Pick a level.</h2>
+      <p class="overlay-lead">All twelve selectable houses are open, including the Mark II rounds. More houses continue automatically as you play.</p>
+      <div class="level-grid" role="group" aria-label="Levels">
+        ${buttons.join('')}
+      </div>
+      <p class="level-preview" id="levelPreview">${pad2(1)} — ${escapeHtml(levelDisplayName(1))}</p>
+      <div class="overlay-actions">
+        <button class="btn btn-ghost" type="button" data-action="menu-back">Back</button>
+      </div>
     `;
   }
 
@@ -3543,7 +3608,12 @@
     sfx.click();
     const action = button.dataset.action;
     if (action === 'start' && state === 'menu') {
-      startNewRun();
+      openLevelSelectOverlay();
+    } else if (action === 'choose-level' && state === 'menu') {
+      const level = Number(button.dataset.level);
+      if (Number.isInteger(level) && level >= 1 && level <= LEVEL_SELECT_COUNT) startAtLevel(level);
+    } else if (action === 'menu-back' && state === 'menu') {
+      openMenuOverlay();
     } else if (action === 'next' && state === 'levelclear') {
       advanceLevel();
     } else if (action === 'resume' && state === 'paused') {
