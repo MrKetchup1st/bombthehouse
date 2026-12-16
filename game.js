@@ -48,13 +48,12 @@
   const DIG_TIME = 0.135;
   const EXPLOSION_DELAY = 2.35;
   // Level 2+ surveillance. Cameras scan the top six underground rows within
-  // eight blocks of their post; a full bar calls the police. The response
-  // countdown is shortened by cameras and the helicopter.
+  // eight blocks of their post; seeing the player calls the police immediately.
+  // Their alert bars still drain after the player leaves.
   const CAMERA_FIRST_COL = 50;
   const CAMERA_SPACING = 100;
   const CAMERA_SCAN_RADIUS = 8;
   const CAMERA_SCAN_DEPTH = 6;
-  const CAMERA_FILL_TIME = 2;
   const CAMERA_DECAY_TIME = 10;
   const CAMERA_HOUSE_CLEARANCE = 12;
   // Cameras slow both walking through old tunnel and digging new soil.
@@ -235,7 +234,7 @@
     'Any tile outside the red blast zones is safe when the fuse hits zero.',
     'Bombs are planted on the weak spot only. Stand right on the glowing target to plant one.',
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
-    'A full camera bar calls the cops. Intact cameras and the helicopter shorten the countdown.',
+    'Cameras spot you instantly and call the cops. Intact cameras and the helicopter shorten the countdown.',
     'Cops shoot on sight. Each hit costs 1 health.',
     'The police helicopter needs a one-second gatling spin-up after you surface before it can fire.',
   ];
@@ -4300,9 +4299,12 @@
       }
       const scanning = cameraSeesPlayer(cam) && (state === 'playing' || state === 'fuse');
       cam.scanning = scanning;
-      if (scanning) cam.progress = Math.min(1, cam.progress + dt / CAMERA_FILL_TIME);
-      else cam.progress = Math.max(0, cam.progress - dt / CAMERA_DECAY_TIME);
-      if (cam.progress >= 1 && !policeCalled) callPolice(cam);
+      if (scanning) {
+        cam.progress = 1;
+        if (!policeCalled) callPolice(cam);
+      } else {
+        cam.progress = Math.max(0, cam.progress - dt / CAMERA_DECAY_TIME);
+      }
     }
   }
 
