@@ -24,9 +24,9 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 - **A HOUSE pointer** at the edge of the screen whenever the house is off-camera — it counts down the blocks remaining — plus a right-pointing arrow on the entrance sign.
 - **Original digging pace** — digging a new block takes 0.135 seconds and retracing old tunnel takes 0.09 seconds, the same timings the game launched with.
 - **No level timer** — tunnel at your own pace; the only countdowns are the 5.5-second fuse and the one-minute police ETA.
-- **Surface cameras from level 2** — they scan the top six underground rows within eight blocks of their post. A bar above each camera fills in 2 seconds and drains over 10 seconds; a full bar calls the police.
-- **Police response** — one minute after a camera calls, two officers arrive at the surface near you and tunnel toward you, digging through dirt and rock. They fire on a clear straight line within nine blocks, and each hit costs a nerve.
-- **Police helicopter** — arrives with the officers, follows you overhead, and fires while you are on the surface row.
+- **Surface cameras from level 2** — they scan the top six underground rows within eight blocks of their post. A bar above each camera fills in 2 seconds and drains over 10 seconds; a full bar calls the police. The blocks each camera watches are marked with a yellow grid.
+- **Police response** — one minute after a camera calls, two officers arrive at the surface near you and tunnel toward you, digging through dirt and rock. Their digging and tunnel movement are slower than yours. They fire on a clear straight line within nine blocks, and each hit costs a nerve.
+- **Police helicopter** — arrives with the officers, tracks you overhead quickly, has a nose gun barrel, and fires while you are on the surface row.
 - **An animated demolition worker** — hard hat, hi-vis vest, and shovel — drawn entirely at runtime.
 - **Dig anywhere** through grid-based soil with instant, tactile feedback.
 - **Eight house designs**, then Mark II, III… with wider layouts and more rock.
@@ -62,13 +62,14 @@ A few things worth knowing:
 Starting on level 2, cameras are bolted to the surface every 100 blocks. They scan the top six underground rows, eight blocks either side of the camera.
 
 - A camera's bar fills after 2 seconds of scanning you. If you leave its scan, the bar drains over about 10 seconds.
+- Blocks inside a camera's watched band are marked with yellow grid outlines, so you can see which tunnels are exposed.
 - When the bar fills, the camera calls the police. A blue chip shows the one-minute response countdown.
 - When that minute runs out, two officers arrive at the surface near your current position and dig toward you through soil and rock. They shoot when you share a row or column within nine blocks with a clear tunnel between you.
 - Every police hit costs one nerve, with a short grace period after each hit. If your nerves reach zero, the run ends.
-- A police helicopter arrives with the officers. It follows you horizontally and fires while you are on the surface row; staying deeper than the top row keeps it from firing.
+- A police helicopter arrives with the officers. It follows your column quickly, carries a nose gun, and fires while you are on the surface row; staying deeper than the top row keeps it from firing.
 - Finishing the house before the minute is up still clears the level. Cameras and the police response reset for the next house.
 
-![An officer arriving as the police helicopter follows overhead](assets/police.png)
+![Yellow camera-range blocks, an arriving officer, and the nose-gun police helicopter overhead](assets/police.png)
 
 ### Scoring
 
@@ -113,13 +114,13 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 - **Sky and scenery:** Stars, clouds, hills, and trees are generated for the visible span, so the same handful of drawing calls work at the entrance, at the house, or anywhere in between.
 - **Level picker:** Pressing **Play** opens a twelve-button house picker (levels 1–12). Choosing any level starts with three nerves, a clean score, and no carried-over cameras or police state; a run that starts at level 5 advances to level 6 as normal. **Back** restores the title overlay. Hovering or focusing a button previews the house name.
 - **Long-haul pacing:** Digging takes 0.135 seconds and walking through old tunnel 0.09 seconds per block — the original launch pace, about 7.4 new blocks a second. There is no level-wide time limit.
-- **Surveillance:** Level 2+ levels place cameras on the surface every 100 blocks. Each camera scans rows 3–8 (the top six underground rows) within eight blocks to either side. Its bar advances at 1/2 per second while scanning and drains at 1/10 per second otherwise. A full bar starts a 60-second police timer.
-- **Police:** When the timer expires, two officers spawn on the surface near the player and tunnel one cell at a time toward the player's current row and column, preferring the larger gap and avoiding each other. They shoot only when aligned on a row or column with a clear tunnel between them and within nine blocks. The helicopter tracks the player's column and fires while the player is on the top row. Each hit removes a nerve with a short grace period.
+- **Surveillance:** Level 2+ levels place cameras on the surface every 100 blocks. Each camera scans rows 3–8 (the top six underground rows) within eight blocks to either side, and every tile in those watched bands is tinted yellow. Its bar advances at 1/2 per second while scanning and drains at 1/10 per second otherwise. A full bar starts a 60-second police timer.
+- **Police:** When the timer expires, two officers spawn on the surface near the player and tunnel one cell at a time toward the player's current row and column, preferring the larger gap and avoiding each other. They now dig at one cell per 0.16 seconds and cross old tunnel at one cell per 0.12 seconds. They shoot only when aligned on a row or column with a clear tunnel between them and within nine blocks. The helicopter tracks the player's column at a follow rate of 6, carries a nose gun, and fires while the player is on the top row. Each hit removes a nerve with a short grace period.
 - **Wide-map balance:** The rock budget scales with the 1,000-column world, and the finished rock layout is checked with a breadth-first search once per layout attempt so the weak spot stays reachable.
 - **Houses:** Each house is pre-rendered to its own small offscreen layer covering just the house. On detonation that layer is sliced into source rectangles that become physics-driven debris.
 - **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. The single weak spot sits centered under the house. The rock layout is validated with a breadth-first search so the weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.
-- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, the level picker, fuse escapes, unsafe blasts, timer-free play, camera scanning and call timers, police tunneling and line-of-sight fire, helicopter surface fire, game over, and 12-level progression.
+- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, the level picker, fuse escapes, unsafe blasts, timer-free play, yellow camera-range marking, slower police tunneling, quick helicopter tracking, camera scanning and call timers, police line-of-sight fire, helicopter surface fire, game over, and 12-level progression.
 
 ### Project layout
 

@@ -51,10 +51,11 @@
   const CAMERA_HOUSE_CLEARANCE = 12;
   const POLICE_DELAY = 60;
   const COP_SIGHT_RANGE = 9;
-  const COP_DIG_TIME = 0.11;
-  const COP_WALK_TIME = 0.08;
+  const COP_DIG_TIME = 0.16;
+  const COP_WALK_TIME = 0.12;
   const COP_SHOT_DELAY = 0.55;
   const COP_SHOT_INTERVAL = 1.5;
+  const HELI_FOLLOW_RATE = 6;
   const HELI_SHOT_INTERVAL = 1.6;
   const POLICE_HIT_COOLDOWN = 0.85;
   // Terrain is rendered lazily in small chunks instead of one 40,000px canvas.
@@ -2960,6 +2961,7 @@
 
     drawSky(t);
     drawTerrainChunks();
+    drawCameraZones();
     drawSurfaceDecor(t);
     drawHouse(t);
     drawCameras(t);
@@ -4292,14 +4294,14 @@
   function updateHeli(dt) {
     if (!heli || !player) return;
     const targetX = cellPX(player.cx);
-    heli.x += (targetX - heli.x) * (1 - Math.exp(-dt * 2.4));
+    heli.x += (targetX - heli.x) * (1 - Math.exp(-dt * HELI_FOLLOW_RATE));
     const surfaced = player.cy <= GROUND_ROW;
     if (surfaced) {
       heli.shotTimer -= dt;
       if (heli.shotTimer <= 0) {
         heli.shotTimer = HELI_SHOT_INTERVAL;
         heli.shotsFired++;
-        firePoliceShot(heli.x, heli.y + 10);
+        firePoliceShot(heli.x - 31, heli.y + 4);
       }
     } else {
       heli.shotTimer = Math.max(heli.shotTimer, 0.9);
@@ -4325,6 +4327,35 @@
       updateHeli(dt);
     }
     updatePoliceShots(dt);
+  }
+
+  function drawCameraZones() {
+    if (!currentLevel || !currentLevel.cameras || !currentLevel.cameras.length) return;
+    const topRow = GROUND_ROW;
+    const bottomRow = Math.min(ROWS - 1, GROUND_ROW + CAMERA_SCAN_DEPTH - 1);
+    const viewLeft = camX - TILE;
+    const viewRight = camX + VIEW_W + TILE;
+    const viewTop = camY - TILE;
+    const viewBottom = camY + VIEW_H + TILE;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 205, 64, 0.13)';
+    ctx.strokeStyle = 'rgba(255, 225, 112, 0.27)';
+    ctx.lineWidth = 1;
+    for (const cam of currentLevel.cameras) {
+      const leftCol = Math.max(0, cam.col - CAMERA_SCAN_RADIUS);
+      const rightCol = Math.min(COLS - 1, cam.col + CAMERA_SCAN_RADIUS);
+      for (let row = topRow; row <= bottomRow; row++) {
+        const y = row * TILE;
+        if (y + TILE < viewTop || y > viewBottom) continue;
+        for (let col = leftCol; col <= rightCol; col++) {
+          const x = col * TILE;
+          if (x + TILE < viewLeft || x > viewRight) continue;
+          ctx.fillRect(x, y, TILE, TILE);
+          ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
+        }
+      }
+    }
+    ctx.restore();
   }
 
   function drawCameras(t) {
@@ -4494,6 +4525,21 @@
     ctx.moveTo(41, -5);
     ctx.lineTo(41 + tailBlade, -5 + tailBlade * 0.8);
     ctx.stroke();
+
+    // Nose cannon: a gun barrel on the front (the chopper faces left).
+    ctx.fillStyle = '#18243a';
+    ctx.beginPath();
+    ctx.arc(-19, 3.2, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    fillRoundRect(ctx, -36, 0.7, 20, 4.8, 2.2, '#26344f');
+    ctx.strokeStyle = '#0d1524';
+    ctx.lineWidth = 1.2;
+    roundRectPath(ctx, -36, 0.7, 20, 4.8, 2.2);
+    ctx.stroke();
+    ctx.fillStyle = '#0d1524';
+    ctx.fillRect(-38.5, -0.5, 3.6, 6.8);
+    ctx.fillStyle = 'rgba(207, 224, 255, 0.45)';
+    ctx.fillRect(-34, 1.1, 15, 0.9);
 
     // Label.
     ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
