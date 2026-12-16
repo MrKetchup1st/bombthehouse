@@ -35,7 +35,11 @@
   // on the other side of it. The long tunnel from the entrance is the point.
   const HOUSE_END_MARGIN = 6;
   const LEVEL_SELECT_COUNT = 12;
-  const MAX_HEARTS = 3;
+  const MAX_HEALTH = 50;
+  const BULLET_DAMAGE = 1;
+  const BLAST_SELF_DAMAGE = 10;
+  const GOLD_COIN_VALUE = 1;
+  const DIAMOND_COIN_VALUE = 3;
   const FUSE_TIME = 5.5;
   const BLAST_RADIUS = 4.25;
   const BLAST_RADIUS_PX = BLAST_RADIUS * TILE;
@@ -59,23 +63,26 @@
   const POLICE_CAR_FIRST_WAVE = 2;
   const POLICE_CAR_STUN_TIME = 2;
   const COP_SIGHT_RANGE = 9;
-  const COP_DIG_TIME = 0.16;
+  const COP_DIG_TIME = 0.24;
   const COP_WALK_TIME = 0.12;
   const COP_SHOT_DELAY = 0.55;
-  const COP_SHOT_INTERVAL = 1.5;
+  const COP_SHOT_INTERVAL = 0.2;
+  const COP_CHARGE_REACH = 10;
+  const COP_CHARGE_FUSE = 0.85;
+  const COP_CHARGE_COOLDOWN = 4;
   const HELI_FOLLOW_RATE = 6;
   // The chopper sits slightly right of the player. Its turret rests at a
   // 45-degree down-left angle and can swivel 15 degrees either way.
   const HELI_OFFSET_X = 96;
   const HELI_GUN_PIVOT_X = -15;
   const HELI_GUN_PIVOT_Y = 4;
-  const HELI_GUN_LENGTH = 22;
+  const HELI_GUN_LENGTH = 26;
   const HELI_GUN_REST_ANGLE = Math.PI / 4;
   const HELI_GUN_SWIVEL = Math.PI / 12;
   const HELI_GUN_MIN_ANGLE = HELI_GUN_REST_ANGLE - HELI_GUN_SWIVEL;
   const HELI_GUN_MAX_ANGLE = HELI_GUN_REST_ANGLE + HELI_GUN_SWIVEL;
-  const HELI_SHOT_INTERVAL = 1.6;
-  const POLICE_HIT_COOLDOWN = 0.85;
+  const HELI_SHOT_INTERVAL = 0.1;
+  const POLICE_HIT_FEEDBACK_COOLDOWN = 0.12;
   // Police cars drive in from off-screen, then rest on the surface until the
   // tile under them is dug out. Two blocks of falling sets them off.
   const CAR_DRIVE_SPEED = TILE * 6;
@@ -90,6 +97,7 @@
   const CHUNK_CACHE_LIMIT = 36;
   const SAVE_BEST = 'bombthehouse.best.v1';
   const SAVE_SOUND = 'bombthehouse.sound.v1';
+  const SAVE_COINS = 'bombthehouse.coins.v1';
 
   const TARGET_COUNTS = [1];
   const TARGET_ROWS = {
@@ -210,14 +218,14 @@
   const TIPS = [
     'Rock cannot be dug. If a tunnel dead-ends, try a different angle.',
     'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
-    'Gold adds 50 points. Gems add 150 points and are always worth the detour.',
+    'Gold is worth 1 coin and diamonds 3 coins when the house falls.',
     'The fuse only starts once the charge is planted. Leave yourself a clear way out.',
     'You can keep digging during the fuse, but a tunnel you already dug is faster to run through.',
     'Any tile outside the red blast zones is safe when the fuse hits zero.',
     'Bombs are planted on the weak spot only. Stand right on the glowing target to plant one.',
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
     'A full camera bar calls the cops; they arrive in one minute.',
-    'Cops shoot on sight. Each hit costs one nerve.',
+    'Cops shoot on sight. Each hit costs 1 health.',
     'The police helicopter only fires while you are at the surface.',
   ];
 
@@ -374,6 +382,7 @@
     let master = null;
     let noiseBuffer = null;
     let enabled = true;
+    let lastGunshotSfxAt = -1e9;
     const activeNodes = new Set();
 
     function init() {
@@ -538,8 +547,16 @@
         tone(760, 0.32, { type: 'sawtooth', vol: 0.075, slideTo: 520, when: 0.32 });
       },
       gunshot() {
+        if (!ready()) return;
+        const now = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        if (now - lastGunshotSfxAt < 55) return;
+        lastGunshotSfxAt = now;
         noise(0.09, { vol: 0.2, freq: 1500, freqTo: 280 });
         tone(90, 0.1, { type: 'square', vol: 0.11, slideTo: 48 });
+      },
+      copBlast() {
+        noise(0.45, { vol: 0.24, freq: 950, freqTo: 85, type: 'lowpass', q: 0.6 });
+        tone(74, 0.36, { type: 'sine', vol: 0.2, slideTo: 34 });
       },
       hurt() {
         tone(170, 0.13, { type: 'sawtooth', vol: 0.14, slideTo: 85 });
@@ -3135,7 +3152,10 @@
   let score = 0;
   let best = 0;
   let housesDemolished = 0;
-  let hearts = MAX_HEARTS;
+  let health = MAX_HEALTH;
+  let coins = 0;
+  let goldCollected = 0;
+  let gemsCollected = 0;
   let levelStartScore = 0;
   let plantedCount = 0;
   let fuseTimer = 0;
@@ -3151,7 +3171,7 @@
   let nextCarId = 0;
   let heli = null;
   let policeShots = [];
-  let policeHitCooldown = 0;
+  let policeHurtFxCooldown = 0;
   let fuseSafe = false;
   let fuseBeepTimer = 0;
   let explosionTimer = 0;
@@ -3181,7 +3201,7 @@
   function cacheDom() {
     const ids = [
       'game', 'gameFrame', 'overlay', 'overlayCard', 'toast', 'soundBtn', 'soundLabel',
-      'pauseBtn', 'pauseLabel', 'hudLevel', 'hudHearts',
+      'pauseBtn', 'pauseLabel', 'hudLevel', 'hudHealth', 'healthBar', 'healthFill', 'hudCoins',
       'hudCharges', 'hudPips', 'hudScore', 'hudBest', 'fuseBanner', 'fuseBannerText',
       'policeBanner', 'policeBannerText',
       'touchBomb', 'orderNo', 'houseName', 'houseDesc', 'targetProgressText', 'targetPips',
@@ -3273,12 +3293,6 @@
   // HUD, briefing, sound and toast sync
   // -------------------------------------------------------------------------
 
-  function heartsMarkup() {
-    return Array.from({ length: MAX_HEARTS }, (_, i) =>
-      `<span class="heart${i < hearts ? '' : ' is-empty'}" aria-hidden="true">${i < hearts ? '♥' : '♡'}</span>`
-    ).join('');
-  }
-
   function syncTopbar() {
     const active = state === 'playing' || state === 'fuse';
     const paused = state === 'paused';
@@ -3303,12 +3317,15 @@
 
     setText(dom.hudLevel, pad2(currentLevel.number));
 
-    const heartHtml = heartsMarkup();
-    if (dom.hudHearts.dataset.sig !== heartHtml) {
-      dom.hudHearts.innerHTML = heartHtml;
-      dom.hudHearts.dataset.sig = heartHtml;
+    const healthPct = clamp(health / MAX_HEALTH, 0, 1) * 100;
+    if (dom.healthFill) dom.healthFill.style.width = `${healthPct.toFixed(1)}%`;
+    if (dom.healthBar) {
+      dom.healthBar.setAttribute('aria-valuenow', String(health));
+      dom.healthBar.setAttribute('aria-valuetext', `${health} of ${MAX_HEALTH} health`);
+      dom.healthBar.classList.toggle('is-low', health <= MAX_HEALTH * 0.2);
     }
-    dom.hudHearts.setAttribute('aria-label', `${hearts} of ${MAX_HEARTS} nerves left`);
+    setText(dom.hudHealth, String(health));
+    setText(dom.hudCoins, fmt(coins));
 
     setText(dom.hudCharges, `${plantedCount}/${currentLevel.targets.length}`);
     const pipHtml = currentLevel.targets.map((t) => `<span class="pip${t.planted ? ' is-on' : ''}"></span>`).join('');
@@ -3436,9 +3453,9 @@
     }
   }
 
-  function loadLevelData(number, keepHearts) {
+  function loadLevelData(number, keepHealth) {
     currentLevel = buildLevel(number);
-    if (!keepHearts) hearts = MAX_HEARTS;
+    if (!keepHealth) health = MAX_HEALTH;
     levelStartScore = score;
     plantedCount = 0;
     fuseTimer = 0;
@@ -3447,6 +3464,8 @@
     explosionTimer = 0;
     pendingSafe = true;
     itemsCollected = 0;
+    goldCollected = 0;
+    gemsCollected = 0;
     dugCount = 1;
     player = makePlayer();
     snapCamera();
@@ -3469,7 +3488,7 @@
     nextCarId = 0;
     heli = null;
     policeShots = [];
-    policeHitCooldown = 0;
+    policeHurtFxCooldown = 0;
     shake = 0;
     flash = 0;
     dom.fuseBanner.hidden = true;
@@ -3651,7 +3670,7 @@
       <p class="overlay-lead">Take your time. Your tunnel will wait.</p>
       <div class="overlay-actions">
         <button class="btn btn-primary" type="button" data-action="resume" data-primary>Resume digging</button>
-        <button class="btn btn-ghost" type="button" data-action="restart">Restart house <span class="btn-note">−1 nerve</span></button>
+        <button class="btn btn-ghost" type="button" data-action="restart">Restart house</button>
       </div>
     `;
   }
@@ -3665,11 +3684,11 @@
     const html = `
       <p class="overlay-kicker ${safe ? 'overlay-kicker--success' : 'overlay-kicker--danger'}">${safe ? 'House demolished' : 'Demolished — with a singe'}</p>
       <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Boom!<span class="title-line">${safe ? 'One house down.' : 'Ouch. It still counts.'}</span></h2>
-      <p class="overlay-lead">${safe ? 'Timber, bricks, and one very surprised chimney. The next house is already nervous.' : 'You were still in the blast zone when the house went up. It is rubble, you lost a nerve, and the clean-getaway bonus is gone.'}</p>
+      <p class="overlay-lead">${safe ? 'Timber, bricks, and one very surprised chimney. The next house is already nervous.' : 'You were still in the blast zone when the house went up. It is rubble, you took the blast damage, and the clean-getaway bonus is gone.'}</p>
       <div class="result-grid">
         <div><span>Loot found</span><b>${itemsCollected} / ${currentLevel.totalItems}</b></div>
         <div><span>Clear bonus</span><b>${bonus > 0 ? '+' + fmt(bonus) : '—'}</b></div>
-        <div><span>Nerves left</span><b>${hearts} / ${MAX_HEARTS}</b></div>
+        <div><span>Health left</span><b>${health} / ${MAX_HEALTH}</b></div>
         <div class="result-total"><span>Score</span><b>${fmt(score)}</b></div>
       </div>
       <div class="overlay-actions">
@@ -3683,19 +3702,17 @@
     const blast = reason === 'blast';
     const police = reason === 'police';
     const lead = blast
-      ? 'The house came down, but you were still in the blast zone with no nerves left. The neighborhood is quieter. Your crew is not.'
+      ? 'The house came down, but you were still in the blast zone with no health left. The neighborhood is quieter. Your crew is not.'
       : police
-        ? 'The police caught up with you before the house came down. You are out of nerves, and the crew is packing up.'
-        : reason === 'restart'
-          ? 'You spent your last nerve restarting the dig. The crew is packing up.'
-          : 'Three busts and the crew is packing up. The houses live to see another day.';
+        ? 'The police caught up with you before the house came down. You are out of health, and the crew is packing up.'
+        : 'You are out of health, and the crew is packing up.';
     const titleHtml = blast
       ? 'Boom.<span class="title-line">Game over.</span>'
       : police
         ? 'Busted.<span class="title-line">Game over.</span>'
         : 'Game over.';
     const html = `
-      <p class="overlay-kicker overlay-kicker--danger">Out of nerves</p>
+      <p class="overlay-kicker overlay-kicker--danger">Out of health</p>
       <h2 class="overlay-title overlay-title--sm" id="overlayTitle">${titleHtml}</h2>
       <p class="overlay-lead">${lead}</p>
       <div class="result-grid">
@@ -3761,17 +3778,31 @@
     }
   }
 
+  function pendingLootCoins() {
+    return goldCollected * GOLD_COIN_VALUE + gemsCollected * DIAMOND_COIN_VALUE;
+  }
+
+  function bankPendingLoot() {
+    const payout = pendingLootCoins();
+    if (payout > 0) {
+      coins += payout;
+      saveValue(SAVE_COINS, coins);
+    }
+    return payout;
+  }
+
   function collectItem(x, y, item) {
     currentLevel.items[y][x] = null;
     itemsCollected++;
     const px = cellPX(x);
     const py = cellPX(y);
     const isGem = item === 'gem';
-    const points = isGem ? 150 : 50;
+    if (isGem) gemsCollected++;
+    else goldCollected++;
+    const coinValue = isGem ? DIAMOND_COIN_VALUE : GOLD_COIN_VALUE;
 
-    score += points;
     lootBurst(px, py, item);
-    addFloater(`+${points}`, px, py - 16, isGem ? '#9aedff' : '#ffe08a', 16, 1.15);
+    addFloater(isGem ? `DIAMOND +${coinValue}` : `GOLD +${coinValue}`, px, py - 16, isGem ? '#9aedff' : '#ffe08a', 16, 1.15);
     sfx.loot(item);
     updateHUD();
     updateSidePanel();
@@ -3789,7 +3820,6 @@
       sfx.dig();
       lastMoveSfxAt = visualTime;
     }
-    score += 1;
 
     const item = currentLevel.items[y][x];
     if (item) collectItem(x, y, item);
@@ -3974,7 +4004,7 @@
     dom.fuseBanner.classList.remove('is-safe');
 
     if (!pendingSafe) {
-      hearts = Math.max(0, hearts - 1);
+      health = Math.max(0, health - BLAST_SELF_DAMAGE);
       addFloater('SINGED!', pp.x, pp.y - 30, '#ff9382', 17, 1.4);
     }
 
@@ -4005,12 +4035,12 @@
     housesDemolished++;
     let bonus = 0;
     if (pendingSafe) {
-      bonus = 250 + hearts * 50;
+      bonus = 250 + health * 3;
       score += bonus;
     }
     commitBest();
 
-    if (!pendingSafe && hearts <= 0) {
+    if (!pendingSafe && health <= 0) {
       state = 'gameover';
       clearInputs();
       updateHUD();
@@ -4022,6 +4052,7 @@
       return;
     }
 
+    bankPendingLoot();
     state = 'levelclear';
     clearInputs();
     updateHUD();
@@ -4068,22 +4099,9 @@
     sfx.init();
     pausedFrom = null;
     clearInputs();
-    hearts = Math.max(0, hearts - 1);
     score = levelStartScore;
     dom.fuseBanner.hidden = true;
     dom.fuseBanner.classList.remove('is-safe');
-
-    if (hearts <= 0) {
-      state = 'gameover';
-      commitBest();
-      updateHUD();
-      updateSidePanel();
-      refreshStanding();
-      syncTouchControls();
-      sfx.fail();
-      openGameOverOverlay('restart');
-      return;
-    }
 
     loadLevelData(currentLevel.number, true);
     state = 'playing';
@@ -4095,7 +4113,7 @@
     syncTouchControls();
     focusFrame();
     sfx.click();
-    showToast('House restarted. One nerve spent.', 2200);
+    showToast('House restarted — no health cost.', 2200);
   }
 
   // -------------------------------------------------------------------------
@@ -4302,6 +4320,11 @@
       sightTime: 0,
       sight: false,
       shotsFired: 0,
+      chargeCooldown: 0,
+      plantTimer: 0,
+      plantDir: 0,
+      blasts: 0,
+      firing: false,
     };
     policeUnits.push(cop);
     return cop;
@@ -4325,6 +4348,8 @@
       shotTimer: 1.0,
       shotsFired: 0,
       gunAngle: HELI_GUN_REST_ANGLE,
+      spin: 0,
+      muzzleFlash: 0,
     };
     sfx.police();
     showToast('Police on site — they are digging toward you!', 3000);
@@ -4421,28 +4446,35 @@
     return policeUnits.some((other) => other !== except && other.x === x && other.y === y);
   }
 
-  function copStep(cop) {
-    if (!player) return false;
+  function copNextStep(cop) {
+    if (!player) return null;
     const dx = player.cx - cop.x;
     const dy = player.cy - cop.y;
-    if (dx === 0 && dy === 0) return false;
-    const horizontal = dx !== 0 ? [cop.x + Math.sign(dx), cop.y] : null;
-    const vertical = dy !== 0 ? [cop.x, cop.y + Math.sign(dy)] : null;
+    if (dx === 0 && dy === 0) return null;
+    const horizontal = dx !== 0
+      ? { x: cop.x + Math.sign(dx), y: cop.y, horizontal: true }
+      : null;
+    const vertical = dy !== 0
+      ? { x: cop.x, y: cop.y + Math.sign(dy), horizontal: false }
+      : null;
     const ordered = Math.abs(dx) >= Math.abs(dy)
       ? [horizontal, vertical]
       : [vertical, horizontal];
-    let next = null;
     for (const option of ordered) {
       if (!option) continue;
-      const [nx, ny] = option;
+      const { x: nx, y: ny } = option;
       if (!isUnderground(nx, ny)) continue;
       if (nx === player.cx && ny === player.cy) continue;
       if (copAt(nx, ny, cop)) continue;
-      next = option;
-      break;
+      return option;
     }
+    return null;
+  }
+
+  function copStep(cop) {
+    const next = copNextStep(cop);
     if (!next) return false;
-    const [nx, ny] = next;
+    const { x: nx, y: ny } = next;
     const wasDug = currentLevel.dug[ny][nx];
     if (!wasDug) {
       currentLevel.dug[ny][nx] = true;
@@ -4491,16 +4523,17 @@
 
   function policeHit() {
     if (!currentLevel || (state !== 'playing' && state !== 'fuse')) return;
-    if (policeHitCooldown > 0) return;
-    policeHitCooldown = POLICE_HIT_COOLDOWN;
-    hearts = Math.max(0, hearts - 1);
-    const pp = playerPixel();
-    addFloater('SHOT!  −1 nerve', pp.x, pp.y - 36, '#b9d8ff', 16, 1.0);
-    if (!reduceMotion) shake = Math.max(shake, 7);
-    sfx.hurt();
+    health = Math.max(0, health - BULLET_DAMAGE);
+    if (policeHurtFxCooldown <= 0) {
+      const pp = playerPixel();
+      addFloater(`SHOT!  −${BULLET_DAMAGE} health`, pp.x, pp.y - 36, '#b9d8ff', 16, 1.0);
+      if (!reduceMotion) shake = Math.max(shake, 5);
+      sfx.hurt();
+      policeHurtFxCooldown = POLICE_HIT_FEEDBACK_COOLDOWN;
+    }
     updateHUD();
     updateSidePanel();
-    if (hearts <= 0) {
+    if (health <= 0) {
       state = 'gameover';
       clearInputs();
       dom.fuseBanner.hidden = true;
@@ -4515,30 +4548,119 @@
     }
   }
 
+  function detonateCopCharge(cop) {
+    const dir = cop.plantDir;
+    const row = cop.y;
+    let cleared = 0;
+    for (let i = 1; i <= COP_CHARGE_REACH; i++) {
+      const x = cop.x + dir * i;
+      if (!isUnderground(x, row)) break;
+      currentLevel.dug[row][x] = true;
+      if (currentLevel.tiles[row][x] === 'rock') currentLevel.tiles[row][x] = 'dirt';
+      currentLevel.items[row][x] = null;
+      invalidateTerrain(x, row);
+      cleared++;
+    }
+    cop.plantTimer = 0;
+    cop.plantDir = 0;
+    cop.chargeCooldown = COP_CHARGE_COOLDOWN;
+    cop.sight = false;
+    cop.sightTime = 0;
+    cop.firing = false;
+    if (cleared > 0) {
+      cop.blasts++;
+      const centerX = cellPX(cop.x + dir * Math.ceil(cleared / 2));
+      const centerY = cellPX(row);
+      particles.push({
+        type: 'ring',
+        x: centerX,
+        y: centerY,
+        startR: 8,
+        r: 8,
+        maxR: 68,
+        life: 0.34,
+        maxLife: 0.34,
+        rot: 0,
+        vr: 0,
+        vx: 0,
+        vy: 0,
+        gravity: 0,
+      });
+      for (let i = 0; i < 3; i++) {
+        particles.push({
+          type: 'fire',
+          x: centerX + (Math.random() - 0.5) * 28,
+          y: centerY + (Math.random() - 0.5) * 18,
+          vx: (Math.random() - 0.5) * 40,
+          vy: -18 - Math.random() * 55,
+          gravity: -20,
+          drag: 1.4,
+          life: 0.26 + Math.random() * 0.18,
+          maxLife: 0.44,
+          size: 16 + Math.random() * 16,
+          rot: 0,
+          vr: 0,
+        });
+      }
+      for (let i = 0; i < cleared; i += 3) {
+        const bx = cop.x + dir * (i + 1);
+        dirtBurst(cellPX(bx), centerY, 3);
+      }
+      smokeBurst(centerX, centerY, 6, true);
+      sparkBurst(centerX, centerY, '#ffd166', 14);
+      if (!reduceMotion) {
+        shake = Math.max(shake, 8);
+        flash = Math.max(flash, 0.08);
+      }
+      sfx.copBlast();
+      addFloater('CHARGE BLAST', centerX, centerY - 28, '#ffd166', 13, 0.9);
+    }
+  }
+
   function updateCops(dt) {
     if (policeStunTimer > 0) {
       for (const cop of policeUnits) {
         cop.sight = false;
         cop.sightTime = 0;
+        cop.firing = false;
       }
       return;
     }
     for (const cop of policeUnits) {
+      cop.chargeCooldown = Math.max(0, cop.chargeCooldown - dt);
       cop.shootTimer = Math.max(0, cop.shootTimer - dt);
+      if (cop.plantTimer > 0) {
+        cop.plantTimer = Math.max(0, cop.plantTimer - dt);
+        cop.sight = false;
+        cop.sightTime = 0;
+        cop.firing = false;
+        if (cop.plantTimer <= 0) detonateCopCharge(cop);
+        continue;
+      }
       const sight = copHasSight(cop);
       cop.sight = sight;
       if (sight) {
         cop.sightTime += dt;
-        cop.moveTimer = Math.max(cop.moveTimer, 0.05);
+        cop.firing = true;
         if (cop.sightTime >= COP_SHOT_DELAY && cop.shootTimer <= 0) {
           cop.shootTimer = COP_SHOT_INTERVAL;
           cop.shotsFired++;
           firePoliceShot(cellPX(cop.x), cellPX(cop.y) - 4);
         }
       } else {
+        cop.firing = false;
         cop.sightTime = 0;
         cop.moveTimer -= dt;
-        if (cop.moveTimer <= 0 && !copStep(cop)) cop.moveTimer = 0.2;
+        if (cop.moveTimer <= 0) {
+          const next = copNextStep(cop);
+          if (next && next.horizontal && !currentLevel.dug[next.y][next.x] && cop.chargeCooldown <= 0) {
+            cop.plantTimer = COP_CHARGE_FUSE;
+            cop.plantDir = Math.sign(next.x - cop.x) || 1;
+            cop.sight = false;
+            continue;
+          }
+          if (!copStep(cop)) cop.moveTimer = 0.2;
+        }
       }
     }
   }
@@ -4574,15 +4696,20 @@
     const aim = heliGunAim(0);
     heli.gunAngle = aim.angle;
     const surfaced = player.cy <= GROUND_ROW;
+    heli.spin = (heli.spin + dt * (surfaced ? 30 : 7)) % (Math.PI * 2);
+    heli.muzzleFlash = Math.max(0, heli.muzzleFlash - dt);
     if (surfaced) {
       heli.shotTimer -= dt;
-      if (heli.shotTimer <= 0) {
-        heli.shotTimer = HELI_SHOT_INTERVAL;
+      let fired = 0;
+      while (heli.shotTimer <= 0 && fired < 2) {
+        heli.shotTimer += HELI_SHOT_INTERVAL;
         heli.shotsFired++;
+        heli.muzzleFlash = 0.07;
         firePoliceShot(aim.muzzleX, aim.muzzleY);
+        fired++;
       }
     } else {
-      heli.shotTimer = Math.max(heli.shotTimer, 0.9);
+      heli.shotTimer = Math.max(heli.shotTimer, 0.25);
     }
   }
 
@@ -4642,7 +4769,7 @@
   }
 
   function updatePolice(dt) {
-    if (policeHitCooldown > 0) policeHitCooldown = Math.max(0, policeHitCooldown - dt);
+    if (policeHurtFxCooldown > 0) policeHurtFxCooldown = Math.max(0, policeHurtFxCooldown - dt);
     if (policeStunTimer > 0) policeStunTimer = Math.max(0, policeStunTimer - dt);
     if (!policeCalled) return;
     if (!policeArrived) {
@@ -4887,23 +5014,56 @@
     ctx.lineTo(41 + tailBlade, -5 + tailBlade * 0.8);
     ctx.stroke();
 
-    // Chin turret: a round mount and a barrel that rests 45 degrees down-left.
+    // Chin minigun: a rotating four-barrel gatling cluster.
     ctx.save();
     ctx.translate(HELI_GUN_PIVOT_X, HELI_GUN_PIVOT_Y);
     ctx.fillStyle = '#18243a';
     ctx.beginPath();
-    ctx.arc(0, 0, 4.4, 0, Math.PI * 2);
+    ctx.arc(0, 0, 4.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.rotate(-gun.angle);
-    fillRoundRect(ctx, -HELI_GUN_LENGTH, -2.4, HELI_GUN_LENGTH, 4.8, 2.2, '#26344f');
+    const barrels = [];
+    for (let i = 0; i < 4; i++) {
+      const phase = (heli.spin || 0) + i * Math.PI * 0.5;
+      barrels.push({ y: Math.sin(phase) * 2.5, depth: Math.cos(phase) });
+    }
+    barrels.sort((a, b) => a.depth - b.depth);
+    for (const barrel of barrels) {
+      const shade = barrel.depth > 0 ? '#7387aa' : '#2a3856';
+      fillRoundRect(ctx, -HELI_GUN_LENGTH, barrel.y - 1.05, HELI_GUN_LENGTH - 10, 2.1, 1.05, shade);
+    }
+    // Front muzzle plate and the motor housing behind the barrels.
+    ctx.fillStyle = '#0d1524';
+    ctx.fillRect(-HELI_GUN_LENGTH - 2.2, -4.1, 3.4, 8.2);
+    fillRoundRect(ctx, -15, -5.4, 13, 10.8, 3.2, '#1b2942');
     ctx.strokeStyle = '#0d1524';
-    ctx.lineWidth = 1.2;
-    roundRectPath(ctx, -HELI_GUN_LENGTH, -2.4, HELI_GUN_LENGTH, 4.8, 2.2);
+    ctx.lineWidth = 1.1;
+    roundRectPath(ctx, -15, -5.4, 13, 10.8, 3.2);
     ctx.stroke();
     ctx.fillStyle = '#0d1524';
-    ctx.fillRect(-HELI_GUN_LENGTH - 2.5, -3.5, 3.3, 7);
-    ctx.fillStyle = 'rgba(207, 224, 255, 0.45)';
-    ctx.fillRect(-HELI_GUN_LENGTH + 3, -1.8, HELI_GUN_LENGTH - 6, 0.9);
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(207, 224, 255, 0.4)';
+    ctx.fillRect(-HELI_GUN_LENGTH + 4, -1.4, HELI_GUN_LENGTH - 14, 0.8);
+    if (heli.muzzleFlash > 0) {
+      const k = clamp(heli.muzzleFlash / 0.07, 0, 1);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(-HELI_GUN_LENGTH - 5, 0);
+      ctx.fillStyle = `rgba(255, 219, 130, ${0.85 * k})`;
+      ctx.beginPath();
+      ctx.moveTo(8, 0);
+      ctx.lineTo(-2, -7 * k);
+      ctx.lineTo(-9, 0);
+      ctx.lineTo(-2, 7 * k);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.6 * k, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
 
     // Label.
@@ -5021,6 +5181,31 @@
       ctx.moveTo(face * 4.5, -3.6 + bob);
       ctx.lineTo(face * 12.5, -4.6 + bob);
       ctx.stroke();
+    }
+
+    // Planted demolition charge, fuse sparking while it waits to blow.
+    if (cop.plantTimer > 0) {
+      const dir = cop.plantDir || face;
+      const blink = Math.sin(t * 42 + cop.id) > 0;
+      ctx.save();
+      ctx.translate(dir * 16, 2);
+      ctx.fillStyle = '#2a1608';
+      ctx.fillRect(-6, -7, 12, 14);
+      ctx.fillStyle = '#c3412d';
+      ctx.fillRect(-5, -6, 10, 12);
+      ctx.fillStyle = '#f2c14e';
+      ctx.fillRect(-5, -2.5, 10, 2.2);
+      ctx.strokeStyle = blink ? '#ffe08a' : '#ff7a4a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(0, -13);
+      ctx.stroke();
+      ctx.fillStyle = blink ? '#fff2a8' : '#ff9a52';
+      ctx.beginPath();
+      ctx.arc(0, -14, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
     ctx.restore();
   }
@@ -5253,7 +5438,17 @@
           rows: ROWS,
           worldW: mapWidth(),
           worldH: H,
-          timings: { walk: WALK_TIME, dig: DIG_TIME },
+          timings: {
+            walk: WALK_TIME,
+            dig: DIG_TIME,
+            copDig: COP_DIG_TIME,
+            copWalk: COP_WALK_TIME,
+            copShot: COP_SHOT_INTERVAL,
+            heliShot: HELI_SHOT_INTERVAL,
+            copChargeReach: COP_CHARGE_REACH,
+            copChargeFuse: COP_CHARGE_FUSE,
+            copChargeCooldown: COP_CHARGE_COOLDOWN,
+          },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
           name: currentLevel ? currentLevel.name : '',
           player: player ? { cx: player.cx, cy: player.cy, moving: player.moving, facing: player.facing } : null,
@@ -5261,7 +5456,11 @@
           planted: plantedCount,
           score,
           best,
-          hearts,
+          health,
+          coins,
+          pendingCoins: pendingLootCoins(),
+          goldCollected,
+          gemsCollected,
           fuseTimer,
           fuseSafe,
           explosionTimer,
@@ -5289,7 +5488,17 @@
             wave: policeWave,
             waveTimer: policeWaveTimer,
             stunTimer: policeStunTimer,
-            cops: policeUnits.map((cop) => ({ x: cop.x, y: cop.y, sight: cop.sight, shots: cop.shotsFired })),
+            cops: policeUnits.map((cop) => ({
+              x: cop.x,
+              y: cop.y,
+              sight: cop.sight,
+              firing: cop.firing,
+              shots: cop.shotsFired,
+              plantTimer: cop.plantTimer,
+              plantDir: cop.plantDir,
+              chargeCooldown: cop.chargeCooldown,
+              blasts: cop.blasts,
+            })),
             cars: policeCars.map((car) => ({
               id: car.id,
               x: car.x,
@@ -5300,8 +5509,14 @@
               vy: car.vy,
               fall: car.y - car.baseY,
             })),
-            heli: heli ? { x: heli.x, shots: heli.shotsFired, gunAngleDeg: heli.gunAngle * 180 / Math.PI } : null,
-            hitCooldown: policeHitCooldown,
+            heli: heli ? {
+              x: heli.x,
+              shots: heli.shotsFired,
+              gunAngleDeg: heli.gunAngle * 180 / Math.PI,
+              spin: heli.spin,
+              muzzleFlash: heli.muzzleFlash,
+            } : null,
+            hurtFxCooldown: policeHurtFxCooldown,
           },
         };
       },
@@ -5328,6 +5543,30 @@
       },
       dig(x, y) {
         return debugDig(x, y);
+      },
+      setHealth(value) {
+        const next = Number(value);
+        if (!Number.isFinite(next)) return health;
+        health = clamp(Math.floor(next), 0, MAX_HEALTH);
+        updateHUD();
+        return health;
+      },
+      startPolice() {
+        if (!currentLevel || !player || (state !== 'playing' && state !== 'fuse')) return false;
+        if (!policeCalled) policeCalled = true;
+        if (!policeArrived) arrivePolice();
+        updatePoliceHud();
+        return true;
+      },
+      cell(x, y) {
+        if (!currentLevel || !isUnderground(x, y)) return null;
+        return {
+          x,
+          y,
+          dug: currentLevel.dug[y][x],
+          rock: currentLevel.tiles[y][x] === 'rock',
+          item: currentLevel.items[y][x],
+        };
       },
       pause() {
         pauseGame();
@@ -5368,6 +5607,7 @@
     dangerPattern = makeDangerPattern();
 
     best = Math.max(0, Math.floor(loadNumber(SAVE_BEST, 0)));
+    coins = Math.max(0, Math.floor(loadNumber(SAVE_COINS, 0)));
     soundEnabled = loadNumber(SAVE_SOUND, 1) !== 0;
     sfx.setEnabled(soundEnabled);
     syncSoundUi();
@@ -5375,7 +5615,7 @@
     bindEvents();
 
     score = 0;
-    hearts = MAX_HEARTS;
+    health = MAX_HEALTH;
     housesDemolished = 0;
     state = 'menu';
     loadLevelData(1, false);

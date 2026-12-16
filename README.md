@@ -12,7 +12,7 @@ A free, fast 2D browser game about one very determined demolition worker and a n
 
 You are a demolition worker with a hard hat, a hi-vis vest, and a permit. Each house has a single **weak spot** hidden in the dirt beneath it. Dig a tunnel under the house, plant a charge on the glowing target, then get out of the red blast zone before the fuse reaches zero.
 
-The charge lights the fuse. If you make it clear, the house comes down and you earn a clean-getaway bonus. If you are still inside the blast zone when it goes off, the house still falls — but you lose a nerve and the bonus. There is no level-wide timer: the only countdowns are the 5.5-second fuse after the charge is planted and, from level 2, the police timers for the first response and each backup wave.
+The charge lights the fuse. If you make it clear, the house comes down and you earn a clean-getaway bonus. If you are still inside the blast zone when it goes off, the house still falls — but you lose 10 health and the bonus. There is no level-wide timer: the only countdowns are the 5.5-second fuse after the charge is planted and, from level 2, the police timers for the first response and each backup wave.
 
 No installs. No accounts. No external libraries. Just a digger with a plan.
 
@@ -25,21 +25,22 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 - **A HOUSE pointer** at the edge of the screen whenever the house is off-camera — it counts down the blocks remaining — plus a right-pointing arrow on the entrance sign.
 - **Original digging pace** — digging a new block takes 0.135 seconds and retracing old tunnel takes 0.09 seconds, the same timings the game launched with.
 - **No level timer** — tunnel at your own pace; the only countdowns are the 5.5-second fuse and the police response and backup timers.
+- **50 health, shown as a bar** — every house starts with 50 health, tracked by the bar in the top HUD. Police bullet hits and an unsafe blast reduce it, and reaching zero ends the run.
+- **Free house retries** — pausing and choosing **Restart house** is free and keeps your current health. A retry resets that house's layout and forfeits its unbanked loot.
 - **Surface cameras from level 2** — they scan the top six underground rows within eight blocks of their post. A bar above each camera fills in 2 seconds and drains over 10 seconds; a full bar calls the police. The blocks each camera watches are marked with a yellow grid. While you are inside any intact camera's watched band, both digging and walking through tunnel run at **75% speed**; digging out the block under a camera post knocks that camera down and removes its slowdown.
-- **Police response** — one minute after a camera calls, two officers arrive at the surface near you and tunnel toward you, digging through dirt and rock. Their digging and tunnel movement are slower than yours. They fire on a clear straight line within nine blocks, and each hit costs a nerve.
+- **Police response** — one minute after a camera calls, two officers arrive at the surface near you and tunnel toward you, digging through dirt and rock. They dig at one cell per 0.24 seconds and cross old tunnel at one cell per 0.12 seconds. When an officer's next dig is sideways, it can plant a demolition charge that clears 10 blocks ahead after a 0.85-second fuse (4-second cooldown); officers digging vertically never plant charges. With a clear line of sight inside nine blocks, an officer stops moving and fires 5 bullets per second. Every bullet hit costs 1 health.
 - **Escalating waves** — every minute after the first police arrival adds another officer. From the second police minute onward, a police car also pulls up with each wave.
 - **Police cars** — parked cars can be undermined. If one falls two blocks it explodes; the blast cannot hurt you, but it stuns every officer for 2 seconds.
-- **Police helicopter** — arrives with the officers, hovers just to your right, and fires while you are on the surface row. Its chin turret rests 45° downward and swivels ±15° to track you.
+- **Police helicopter** — arrives with the officers, hovers just to your right, and fires while you are on the surface row. Its chin gun is a four-barrel minigun that fires 10 bullets per second; its turret rests 45° downward and swivels ±15° to track you. Each bullet hit costs 1 health.
 - **An animated demolition worker** — hard hat, hi-vis vest, and shovel — drawn entirely at runtime.
 - **Dig anywhere** through grid-based soil with instant, tactile feedback.
 - **Eight house designs**, then Mark II, III… with wider layouts and more rock.
-- **Rock and loot** — gold adds 50 points; gems add 150 points.
+- **Loot becomes coins** — gold is worth 1 coin and a diamond 3 coins. Collected loot is only banked when the house comes down; losing forfeits anything not yet banked. The coin count sits in the top bar and persists between runs. Dirt and loose loot no longer add score.
 - **Real fuse escape** — the charge starts a 5.5-second fuse while red blast-zone tiles show exactly where not to stand.
 - **Houses fall apart** into tumbling roof and wall pieces with fireballs, smoke, sparks, screen shake, and dust. At detonation the camera cuts back to the house so you never miss the collapse — even if you are already well down the tunnel.
-- **Three nerves per house** — every attempt is a little negotiation with gravity and the blast zone.
 - **Keyboard and touch controls**, responsive from small phones up to large desktops.
 - **Synthesized sound** with Web Audio (no audio files) and a mute toggle that is remembered. Muting immediately silences any plant, explosion, or other sound that is already playing.
-- **Local best score**, saved in the browser.
+- **Local best score and coin bank**, saved in the browser.
 
 ![The title menu with its Abilities strip and None selected](assets/abilities.png)
 
@@ -47,11 +48,11 @@ No installs. No accounts. No external libraries. Just a digger with a plan.
 
 ## How to play
 
-1. **Pick a house.** Press **Play** at the title, then choose one of the first twelve levels. Every pick starts a fresh run with three nerves and a clean score.
+1. **Pick a house.** Press **Play** at the title, then choose one of the first twelve levels. Every pick starts a fresh run with 50 health and a clean score.
 2. **Dig.** Use `WASD` or the arrow keys. Hold a direction to keep digging.
 3. **Plant.** Stand on a glowing weak spot and press `Space` — or tap **Plant charge** on a touch screen.
-4. **Run.** The charge lights a 5.5-second fuse. Red hatched tiles mark the blast zone. Get outside the bomb's radius before the fuse burns down.
-5. **Repeat.** A safe escape pays a clear bonus. The next house is always a little bigger and a little more heavily rocked.
+4. **Run.** The charge lights a 5.5-second fuse. Red hatched tiles mark the blast zone. Get outside the bomb's radius before the fuse burns down; a singed blast costs 10 health and the clear bonus.
+5. **Repeat.** A safe escape pays a clear bonus, and the next house restores you to 50 health. It is always a little bigger and a little more heavily rocked.
 
 ![The level picker after pressing Play](assets/level-select.png)
 
@@ -61,8 +62,9 @@ A few things worth knowing:
 
 - **Rock cannot be dug.** Every level is checked to make sure the weak spot is still reachable, but you may need to change your route.
 - **You can keep digging during the fuse**, though retracing a tunnel you already dug is faster.
-- **Loot is worth a detour.** Gold is worth 50 points; gems are worth 150 points.
-- **A singed getaway** costs a nerve and the clear bonus, but the house still comes down. Surviving a house restores nerves to three for the next one.
+- **Loot pays coins.** Gold is worth 1 coin and a diamond 3 coins. The coins are banked when the house is cleared; if health reaches zero before that, the unbanked loot grants nothing. Banked coins persist across runs and reloads.
+- **A singed getaway** costs 10 health and the clear bonus, but the house still comes down. Surviving a house restores you to 50 health for the next one.
+- **Retries are free.** Restarting a house from pause costs no health and keeps your current health; it resets the house layout and forfeits its unbanked loot.
 
 ### Cameras and police
 
@@ -73,26 +75,28 @@ Starting on level 2, cameras are bolted to the surface every 100 blocks. They sc
 - Blocks inside a camera's watched band are marked with yellow grid outlines, so you can see which tunnels are exposed.
 - To destroy a camera, dig out the block directly under its post and stand on it at the surface row. The camera collapses, its bar vanishes, and its yellow watch band clears.
 - When the bar fills, the camera calls the police. A blue chip shows the first one-minute response countdown, then the current officer count and a countdown to the next wave.
-- When that minute runs out, two officers arrive at the surface near your current position and dig toward you through soil and rock. They shoot when you share a row or column within nine blocks with a clear tunnel between you. Every following minute adds another officer.
+- When that minute runs out, two officers arrive at the surface near your current position and dig toward you through soil and rock. They dig at one cell per 0.24 seconds. When an officer's next dig is sideways, it can plant a demolition charge that clears 10 blocks ahead after a 0.85-second fuse; charges have a 4-second cooldown and are never used while the officer is digging vertically. When an officer has a clear straight line within nine blocks, it stops moving and fires 5 bullets per second. Every following minute adds another officer.
+- Every bullet hit costs 1 health. If your health reaches zero, the run ends.
 - Starting with the second police minute, a police car also drives in and pulls up near you each wave. A parked car rests on the surface tile beneath its center. If that tile and the one under it are dug out and the car falls two blocks, it explodes. The blast cannot hurt you, but it stuns every officer for 2 seconds.
-- Every police hit costs one nerve, with a short grace period after each hit. If your nerves reach zero, the run ends.
-- A police helicopter arrives with the officers. It hovers just to your right, carries a chin turret that rests 45° downward and swivels ±15° to aim, and fires while you are on the surface row; staying deeper than the top row keeps it from firing.
+- A police helicopter arrives with the officers. It hovers just to your right and carries a four-barrel chin minigun that rests 45° downward and swivels ±15° to aim. It fires 10 bullets per second while you are on the surface row; staying deeper than the top row keeps it from firing. Every bullet hit costs 1 health.
 - Finishing the house before the minute is up still clears the level. Cameras and the police response reset for the next house.
 
-![Yellow camera-range blocks, an arriving officer, and the helicopter's angled turret](assets/police.png)
+![Yellow camera-range blocks, an arriving officer, and the helicopter's minigun](assets/police.png)
 
 ![A police car pulled up beside the player while the helicopter follows](assets/police-car.png)
 
-### Scoring
+### Scoring and coins
 
-| Action | Score |
-| --- | --- |
-| Dig a new tile | +1 |
-| Plant a charge | +50 |
-| Gold | +50 |
-| Gem | +150 |
-| Clean getaway | +250, plus 50 for each nerve left |
-| Singed getaway | No clear bonus |
+| Action | Score | Coins |
+| --- | --- | --- |
+| Dig a new tile | — | — |
+| Plant a charge | +50 | — |
+| Gold | — | +1, banked on a successful clear |
+| Diamond | — | +3, banked on a successful clear |
+| Clean getaway | +250, plus 3 for each health point left | Collected loot is banked |
+| Singed getaway | No clear bonus | Collected loot is banked if you survive |
+
+Dirt and loose loot no longer add score. Loot coins are banked when the house comes down, including on a singed clear if you still have health. If health reaches zero, unbanked loot grants nothing; coins already banked and the best score remain saved. The coin count is in the HUD's top bar.
 
 ## Controls
 
@@ -124,19 +128,21 @@ Then open [http://localhost:8000](http://localhost:8000). Opening `index.html` d
 - **Rendering:** One HTML5 `<canvas>` at 960×720. Soil, rocks, tunnels, houses, the demolition worker, charges, and explosions are all drawn at runtime with Canvas 2D — the game has no sprite or image assets. Terrain is rendered lazily into small 8×8-block offscreen chunks around the viewport and rebuilt only when a tile in that chunk changes, so a 1,000- or 2,000-block world never needs a 40,000- or 80,000-pixel canvas.
 - **Camera:** The 1,000×18- or 2,000×18-tile world is rendered at a 1.5× zoom through a 640×480 window that follows the worker with a quick ease and stays clamped to the level bounds. The house sits at the far right end, with six blocks of open ground beyond it. The title screen frames the house; during play the camera chases the worker. At detonation it cuts to the house for the collapse, and it stays there behind the level-clear overlay.
 - **Sky and scenery:** Stars, clouds, hills, and trees are generated for the visible span, so the same handful of drawing calls work at the entrance, at the house, or anywhere in between.
-- **Level picker:** Pressing **Play** opens a twelve-button house picker (levels 1–12). Choosing any level starts with three nerves, a clean score, and no carried-over cameras or police state; a run that starts at level 5 advances to level 6 as normal. Levels 1–5 use 1,000-block maps; levels 6–12 use 2,000-block maps. **Back** restores the title overlay. Hovering or focusing a button previews the house name.
+- **Level picker:** Pressing **Play** opens a twelve-button house picker (levels 1–12). Choosing any level starts with 50 health, a clean score, and no carried-over cameras or police state; a run that starts at level 5 advances to level 6 as normal. Levels 1–5 use 1,000-block maps; levels 6–12 use 2,000-block maps. **Back** restores the title overlay. Hovering or focusing a button previews the house name.
 - **Long-haul pacing:** Digging takes 0.135 seconds and walking through old tunnel 0.09 seconds per block — the original launch pace, about 7.4 new blocks a second. There is no level-wide time limit.
 - **Surveillance:** Level 2+ levels place cameras on the surface every 100 blocks. Each camera scans rows 3–8 (the top six underground rows) within eight blocks to either side, and every tile in those watched bands is tinted yellow. Its bar advances at 1/2 per second while scanning and drains at 1/10 per second otherwise. A full bar starts a 60-second police timer. While the player is inside at least one intact camera's watched band, their movement and digging speed is multiplied by 0.75 (both new-soil digging and old-tunnel walking). Destroying a camera removes its portion of the watched area and its slowdown. Standing at row 3 in a camera's column destroys it: its bar and watched band disappear, and a broken post remains.
-- **Police waves:** When the first timer expires, two officers spawn on the surface near the player and tunnel one cell at a time toward the player's current row and column. A new wave arrives every 60 seconds after that: each wave adds one officer, and from wave 2 onward one police car also pulls up. The chip shows the current officer count and the countdown to the next wave. Officers still dig at one cell per 0.16 seconds and cross old tunnel at one cell per 0.12 seconds, and shoot only when aligned on a row or column with a clear tunnel within nine blocks.
+- **Police waves:** When the first timer expires, two officers spawn on the surface near the player and tunnel one cell at a time toward the player's current row and column. A new wave arrives every 60 seconds after that: each wave adds one officer, and from wave 2 onward one police car also pulls up. The chip shows the current officer count and the countdown to the next wave. Officers dig at one cell per 0.24 seconds and cross old tunnel at one cell per 0.12 seconds. When an officer's chosen next dig is sideways and its charge is off cooldown, it plants a charge (0.85-second fuse) that clears up to 10 cells in that horizontal direction; charges have a 4-second cooldown and are not planted while the officer is digging vertically. With a clear line of sight within nine blocks, an officer stops moving and fires at 5 bullets per second. Every bullet hit removes 1 health.
 - **Police cars and stuns:** Cars drive in from off-screen to a surface column near the player. Once parked, a car checks the support tile beneath its center; when that tile is dug out it falls. A fall of two tiles detonates the car. The explosion never damages the player; it sets a two-second stun that freezes all officers' movement and fire, then they resume. Each car stands on a single support column, and rows 3–4 are always diggable.
-- **Helicopter:** The helicopter targets a point 96 pixels to the right of the player's column, follows at rate 6, and fires while the player is on the top row. Its turret pivot is under the nose. The gun rests at 45° below horizontal and, when the player is surfaced, clamps its aim toward the player to 30°–60° (45° ± 15°). Shots leave from the muzzle. Each hit removes a nerve with a short grace period.
+- **Helicopter:** The helicopter targets a point 96 pixels to the right of the player's column, follows at rate 6, and fires while the player is on the top row. Its chin minigun has four rotating barrels around a pivot under the nose. The gun rests at 45° below horizontal and, when the player is surfaced, clamps its aim toward the player to 30°–60° (45° ± 15°). It fires 10 bullets per second; shots leave from the muzzle and each hit removes 1 health. The minigun keeps spinning while it is firing.
+- **Health and retries:** The player has 50 maximum health, reset at the start of each house. Police bullets cost 1 health each and an unsafe player blast costs 10. Pausing and choosing **Restart house** is free: it resets that house and its unbanked loot but keeps current health. Health reaching zero ends the run.
+- **Coins:** Gold adds 1 to a pending coin total and a diamond adds 3. Pending coins are banked only when the house is cleared, including a singed clear with health remaining; a game over discards unbanked loot. The total is persisted in `localStorage` and shown as the Coins stat in the HUD.
 - **Wide-map balance:** The rock budget scales with the current map width, and the finished rock layout is checked with a breadth-first search once per layout attempt so the weak spot stays reachable.
 - **Abilities:** The title overlay renders an abilities strip from a short list. There is currently one entry, **None**, which has no effect; selecting it only changes menu state. The selection is kept for future modifiers.
 - **Map widths:** Level 6 onward doubles the column count to 2,000, widens the rock budget, and generates more surface cameras. The camera, house pointer, police spawns, and terrain borders all read the current level's width.
 - **Houses:** Each house is pre-rendered to its own small offscreen layer covering just the house. On detonation that layer is sliced into source rectangles that become physics-driven debris.
 - **Level generation:** Levels are seeded with a small PRNG, so retrying a house gives you the same layout. The single weak spot sits centered under the house. The rock layout is validated with a breadth-first search so the weak spot is still reachable from the entrance. Loot is then placed only on reachable tiles.
 - **Sound:** All effects are synthesized live with Web Audio oscillators, filtered noise, and gain envelopes. Audio starts on the first user gesture to respect autoplay rules.
-- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, the title-menu Abilities strip, the level picker, 1,000-to-2,000-block map transitions, fuse escapes, unsafe blasts, timer-free play, yellow camera-range marking, camera destruction, measured camera-slowdown digging and walking, immediate audio muting of active sources and muted planting/explosions, increasing police waves, police-car arrivals, falls, explosions and stuns, aiming turret tracking, camera scanning and call timers, police line-of-sight fire, helicopter surface fire, game over, and 12-level progression.
+- **Browser-checked:** The game has been exercised end to end in headless Chromium at desktop and phone sizes, including keyboard input, touch input, the title-menu Abilities strip, the level picker, 1,000-to-2,000-block map transitions, a 50-health bar with no heart display, free house restarts that keep current health, unsafe-blast health loss, dirt giving no score, delayed coin banking on wins, no coin bank on a loss, coin persistence, officer charges that clear exactly ten horizontal blocks, no officer charges while digging downward, measured 5-bullet/second officer fire while standing still, measured 10-bullet/second minigun fire, per-bullet health damage, fuse escapes, timer-free play, yellow camera-range marking, camera destruction, measured camera-slowdown digging and walking, immediate audio muting of active sources and muted planting/explosions, increasing police waves, police-car arrivals, falls, explosions and stuns, aiming turret tracking, camera scanning and call timers, police line-of-sight fire, game over, and 12-level progression.
 
 ### Project layout
 
@@ -161,7 +167,7 @@ bombthehouse/
 
 ### Browser support
 
-Built for current versions of Chrome, Edge, Firefox, and Safari. It needs JavaScript and Canvas 2D; sound uses Web Audio when available, and the game remains fully playable if audio is unavailable or muted. Best score and sound preference use `localStorage` and fail gracefully when storage is disabled.
+Built for current versions of Chrome, Edge, Firefox, and Safari. It needs JavaScript and Canvas 2D; sound uses Web Audio when available, and the game remains fully playable if audio is unavailable or muted. Best score, coin balance, and sound preference use `localStorage` and fail gracefully when storage is disabled.
 
 ## License
 

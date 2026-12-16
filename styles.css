@@ -251,7 +251,7 @@ canvas {
 
 .hud {
   display: grid;
-  grid-template-columns: 0.72fr 0.95fr 1.08fr 1.32fr;
+  grid-template-columns: 0.64fr 1.2fr 0.95fr 0.66fr 1.2fr;
   padding: 9px 4px;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -266,7 +266,7 @@ canvas {
   justify-content: center;
   gap: 3px;
   min-width: 0;
-  padding: 1px clamp(8px, 1.3vw, 16px);
+  padding: 1px clamp(7px, 1.15vw, 14px);
 }
 
 .hud-cell + .hud-cell::before {
@@ -299,18 +299,53 @@ canvas {
   white-space: nowrap;
 }
 
-.hearts {
-  color: #ff7a4a;
-  font-family: var(--font-body);
-  font-size: clamp(16px, 1.45vw, 21px);
-  line-height: 1.05;
-  letter-spacing: 2px;
-  text-shadow: 0 0 14px rgba(255, 107, 53, 0.3);
+.hud-health-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
-.heart.is-empty {
-  color: rgba(255, 255, 255, 0.18);
-  text-shadow: none;
+.health-bar {
+  flex: 1 1 auto;
+  min-width: 18px;
+  height: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 236, 210, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.health-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff5d23, #ffb347);
+  box-shadow: 0 0 10px rgba(255, 143, 62, 0.35);
+  transition: width 0.16s ease;
+}
+
+.health-bar.is-low .health-fill {
+  background: linear-gradient(90deg, #ff3b30, #ff8a65);
+  box-shadow: 0 0 10px rgba(255, 63, 48, 0.4);
+}
+
+.health-number {
+  flex: 0 0 auto;
+  min-width: 2ch;
+  color: var(--cream);
+  font-family: var(--font-display);
+  font-size: clamp(13px, 1.25vw, 18px);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: right;
+}
+
+.hud-coin-cell .hud-value {
+  color: #ffd166;
 }
 
 .hud-plan {
@@ -655,13 +690,6 @@ canvas {
 .btn-ghost:hover {
   border-color: rgba(255, 236, 210, 0.42);
   background: rgba(255, 255, 255, 0.1);
-}
-
-.btn-note {
-  color: #ffc0a0;
-  font-size: 0.78em;
-  font-weight: 700;
-  opacity: 0.95;
 }
 
 .btn-arrow {
@@ -1469,9 +1497,16 @@ kbd {
     font-size: 15px;
   }
 
-  .hearts {
-    font-size: 14px;
-    letter-spacing: 0.5px;
+  .hud-health-wrap {
+    gap: 5px;
+  }
+
+  .health-bar {
+    height: 7px;
+  }
+
+  .health-number {
+    font-size: 12px;
   }
 
   .pips,
@@ -1510,8 +1545,8 @@ kbd {
     font-size: 14px;
   }
 
-  .hearts {
-    font-size: 13px;
+  .health-number {
+    font-size: 11px;
   }
 
   .topbar {
@@ -1744,10 +1779,6 @@ kbd {
   .btn {
     padding: 10px 16px;
     font-size: 12.5px;
-  }
-
-  .btn-note {
-    display: none;
   }
 
   .ability-strip {
