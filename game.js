@@ -52,6 +52,8 @@
   const CAMERA_FILL_TIME = 2;
   const CAMERA_DECAY_TIME = 10;
   const CAMERA_HOUSE_CLEARANCE = 12;
+  // Cameras slow both walking through old tunnel and digging new soil.
+  const CAMERA_SLOW_FACTOR = 0.75;
   const POLICE_DELAY = 60;
   const POLICE_WAVE_INTERVAL = 60;
   const POLICE_CAR_FIRST_WAVE = 2;
@@ -207,7 +209,7 @@
 
   const TIPS = [
     'Rock cannot be dug. If a tunnel dead-ends, try a different angle.',
-    'Cameras watch yellow tiles. Dig under a post to knock it down.',
+    'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
     'Gold adds 50 points. Gems add 150 points and are always worth the detour.',
     'The fuse only starts once the charge is planted. Leave yourself a clear way out.',
     'You can keep digging during the fuse, but a tunnel you already dug is faster to run through.',
@@ -367,10 +369,12 @@
   // -------------------------------------------------------------------------
 
   const sfx = (() => {
+    const MASTER_VOLUME = 0.34;
     let ac = null;
     let master = null;
     let noiseBuffer = null;
     let enabled = true;
+    const activeNodes = new Set();
 
     function init() {
       if (ac) {
@@ -382,7 +386,7 @@
         if (!AC) return;
         ac = new AC();
         master = ac.createGain();
-        master.gain.value = 0.34;
+        master.gain.value = enabled ? MASTER_VOLUME : 0;
         master.connect(ac.destination);
       } catch (err) {
         ac = null;
@@ -392,6 +396,19 @@
 
     function ready() {
       return enabled && ac && ac.state !== 'closed';
+    }
+
+    function track(node) {
+      activeNodes.add(node);
+      node.addEventListener('ended', () => activeNodes.delete(node), { once: true });
+    }
+
+    function silenceActive() {
+      if (master) master.gain.value = 0;
+      for (const node of activeNodes) {
+        try { node.stop(); } catch (err) { /* already finished or stopped */ }
+      }
+      activeNodes.clear();
     }
 
     function tone(freq, dur, opts = {}) {
@@ -409,6 +426,7 @@
         g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
         osc.connect(g);
         g.connect(master);
+        track(osc);
         osc.start(t0);
         osc.stop(t0 + dur + 0.05);
       } catch (err) {
@@ -429,7 +447,7 @@
         const t0 = ac.currentTime + when;
         const src = ac.createBufferSource();
         src.buffer = noiseBuffer;
-        src.loop = true;
+        src.loop = false;
         const filt = ac.createBiquadFilter();
         filt.type = type;
         filt.frequency.setValueAtTime(freq, t0);
@@ -442,6 +460,7 @@
         src.connect(filt);
         filt.connect(g);
         g.connect(master);
+        track(src);
         src.start(t0);
         src.stop(t0 + dur + 0.06);
       } catch (err) {
@@ -453,9 +472,17 @@
       init,
       setEnabled(value) {
         enabled = !!value;
+        if (master) master.gain.value = enabled ? MASTER_VOLUME : 0;
+        if (!enabled) silenceActive();
       },
       get enabled() {
         return enabled;
+      },
+      get activeCount() {
+        return activeNodes.size;
+      },
+      get contextState() {
+        return ac ? ac.state : 'none';
       },
       click() {
         tone(560, 0.045, { type: 'triangle', vol: 0.1 });
@@ -3819,9 +3846,11 @@
   }
 
   function updateMovement(dt) {
-    const speed = state === 'fuse' ? 1.1 : 1;
+    const slow = playerUnderCameraWatch() ? CAMERA_SLOW_FACTOR : 1;
+    const speed = (state === 'fuse' ? 1.1 : 1) * slow;
     // Treat frame time as a travel budget so movement stays consistent even when
-    // a frame has to cover more than one cell.
+    // a frame has to cover more than one cell. Cameras scale that budget, so
+    // both digging and walking through old tunnel take longer while watched.
     let budget = dt * speed;
     if (bumpCooldown > 0) bumpCooldown -= dt;
 
@@ -3925,7 +3954,6 @@
     syncTouchControls();
     addFloater('FUSE LIT!', pp.x, pp.y - 46, '#ff9a7f', 16, 1.05);
     if (!reduceMotion) shake = Math.max(shake, 2);
-    sfx.plant();
   }
 
   function detonate() {
@@ -4187,6 +4215,11 @@
     if (!player || cam.destroyed) return false;
     if (player.cy < GROUND_ROW || player.cy >= GROUND_ROW + CAMERA_SCAN_DEPTH) return false;
     return Math.abs(player.cx - cam.col) <= CAMERA_SCAN_RADIUS;
+  }
+
+  function playerUnderCameraWatch() {
+    if (!currentLevel || !currentLevel.cameras || !player) return false;
+    return currentLevel.cameras.some((cam) => cameraSeesPlayer(cam));
   }
 
   function destroyCamera(cam) {
@@ -5239,6 +5272,8 @@
           overlayOpen: !dom.overlay.hidden,
           overlayKind: dom.overlay.dataset.kind || null,
           ability: selectedAbilityId,
+          cameraSlow: playerUnderCameraWatch(),
+          sound: { enabled: sfx.enabled, active: sfx.activeCount, context: sfx.contextState },
           levelStartScore,
           dugCount,
           particleCount: particles.length,
