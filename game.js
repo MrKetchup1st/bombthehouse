@@ -130,6 +130,7 @@
   const SAVE_SOUND = 'bombthehouse.sound.v1';
   const SAVE_COINS = 'bombthehouse.coins.v1';
   const SAVE_SMG_UNLOCKED = 'bombthehouse.smg-unlocked.v1';
+  const SAVE_LEVELS_UNLOCKED = 'bombthehouse.levels-unlocked.v1';
 
   const TARGET_COUNTS = [1];
   const TARGET_ROWS = {
@@ -268,6 +269,7 @@
     'Equipping the SMG resets any blocks-mined reload progress you had built up while it was unequipped.',
     'SMG shots are hitscan — officer damage lands on the same frame as the yellow beam.',
     'SMG beams keep going past your cursor until they hit a solid block, the map edge, or an officer. They cannot pass through blocks.',
+    'Clear a house to unlock the next one in the level picker. House 01 is open from the start.',
   ];
 
   const ABILITIES = [
@@ -3586,6 +3588,7 @@
   let pausedFrom = null;
   let soundEnabled = true;
   let selectedAbilityId = 'none';
+  let highestUnlockedLevel = 1;
   let smgUnlocked = false;
   let smgCooldown = 0;
   let smgHeld = false;
@@ -3964,6 +3967,21 @@
     mountOverlay(levelSelectHTML(), 'levelselect');
   }
 
+  function isLevelUnlocked(level) {
+    return Number.isInteger(level)
+      && level >= 1
+      && level <= LEVEL_SELECT_COUNT
+      && level <= highestUnlockedLevel;
+  }
+
+  function unlockLevel(level) {
+    if (!Number.isInteger(level) || level < 1 || level > LEVEL_SELECT_COUNT) return false;
+    if (level <= highestUnlockedLevel) return false;
+    highestUnlockedLevel = level;
+    saveValue(SAVE_LEVELS_UNLOCKED, String(highestUnlockedLevel));
+    return true;
+  }
+
   function showLevelStartToast(number) {
     if (number >= PIPE_MIN_LEVEL) {
       showToast(`House ${pad2(number)} — water pipes and ground sensors are in the soil. Head right and watch the lower half.`, 3200);
@@ -3975,6 +3993,10 @@
   }
 
   function startAtLevel(number) {
+    if (!isLevelUnlocked(number)) {
+      showToast(`House ${pad2(number)} is locked — clear house ${pad2(number - 1)} first.`, 1900);
+      return false;
+    }
     sfx.init();
     score = 0;
     housesDemolished = 0;
@@ -3990,6 +4012,7 @@
     syncTouchControls();
     focusFrame();
     showLevelStartToast(number);
+    return true;
   }
 
   function startNewRun() {
@@ -4022,7 +4045,10 @@
     const preview = dom.overlayCard.querySelector('#levelPreview');
     if (!buttons.length || !preview) return;
     const show = (button) => {
-      preview.textContent = `${pad2(Number(button.dataset.level))} — ${button.dataset.name}`;
+      const number = Number(button.dataset.level);
+      preview.textContent = isLevelUnlocked(number)
+        ? `${pad2(number)} — ${button.dataset.name}`
+        : `${pad2(number)} — Locked. Clear house ${pad2(number - 1)} first.`;
     };
     for (const button of buttons) {
       button.addEventListener('mouseenter', () => show(button));
@@ -4110,14 +4136,18 @@
     for (let n = 1; n <= LEVEL_SELECT_COUNT; n++) {
       const name = levelDisplayName(n);
       const safeName = escapeHtml(name);
+      const unlocked = isLevelUnlocked(n);
+      const label = unlocked
+        ? `Level ${n}: ${safeName}`
+        : `Level ${n}: locked — clear house ${pad2(n - 1)} first`;
       buttons.push(
-        `<button class="level-btn" type="button" data-action="choose-level" data-level="${n}" data-name="${safeName}" title="Level ${n}: ${safeName}" aria-label="Level ${n}: ${safeName}"${n === 1 ? ' data-primary' : ''}>${pad2(n)}</button>`
+        `<button class="level-btn${unlocked ? '' : ' is-locked'}" type="button" data-action="choose-level" data-level="${n}" data-name="${safeName}" title="${label}" aria-label="${label}"${unlocked ? '' : ' disabled aria-disabled="true"'}${n === 1 ? ' data-primary' : ''}>${pad2(n)}</button>`
       );
     }
     return `
       <p class="overlay-kicker">Choose a house</p>
       <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Pick a level.</h2>
-      <p class="overlay-lead">All twelve selectable houses are open, including the Mark II rounds. More houses continue automatically as you play.</p>
+      <p class="overlay-lead">Clear a house to unlock the next. House 01 is open from the start; after house 12, play continues automatically.</p>
       <div class="level-grid" role="group" aria-label="Levels">
         ${buttons.join('')}
       </div>
@@ -4212,7 +4242,7 @@
       }
     } else if (action === 'choose-level' && state === 'menu') {
       const level = Number(button.dataset.level);
-      if (Number.isInteger(level) && level >= 1 && level <= LEVEL_SELECT_COUNT) startAtLevel(level);
+      if (isLevelUnlocked(level)) startAtLevel(level);
     } else if (action === 'menu-back' && state === 'menu') {
       openMenuOverlay();
     } else if (action === 'next' && state === 'levelclear') {
@@ -4751,6 +4781,10 @@
       openGameOverOverlay('blast');
       return;
     }
+
+    // Successful clears unlock the next house in the picker. Clearing a later
+    // house never relocks anything, and house 12 has no selectable successor.
+    unlockLevel(currentLevel.number + 1);
 
     let unlockedSmgNow = false;
     if (currentLevel.number === 4) {
@@ -6850,6 +6884,10 @@
         return {
           state,
           level: currentLevel ? currentLevel.number : 0,
+          levelProgress: {
+            highestUnlocked: highestUnlockedLevel,
+            selectable: LEVEL_SELECT_COUNT,
+          },
           cols: mapCols(),
           rows: ROWS,
           worldW: mapWidth(),
@@ -7121,6 +7159,7 @@
     best = Math.max(0, Math.floor(loadNumber(SAVE_BEST, 0)));
     coins = Math.max(0, Math.floor(loadNumber(SAVE_COINS, 0)));
     smgUnlocked = loadNumber(SAVE_SMG_UNLOCKED, 0) !== 0;
+    highestUnlockedLevel = clamp(Math.floor(loadNumber(SAVE_LEVELS_UNLOCKED, 1)), 1, LEVEL_SELECT_COUNT);
     soundEnabled = loadNumber(SAVE_SOUND, 1) !== 0;
     sfx.setEnabled(soundEnabled);
     syncSoundUi();

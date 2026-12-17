@@ -819,6 +819,22 @@ canvas {
   transform: translateY(1px);
 }
 
+.level-btn.is-locked {
+  border-color: rgba(255, 236, 210, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
+  cursor: not-allowed;
+  filter: grayscale(0.65);
+  opacity: 0.34;
+}
+
+.level-btn.is-locked:hover,
+.level-btn.is-locked:active {
+  border-color: rgba(255, 236, 210, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+  transform: none;
+}
+
 .level-preview {
   min-height: 1.4em;
   margin: 0;
