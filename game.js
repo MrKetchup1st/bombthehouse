@@ -39,7 +39,8 @@
   const BULLET_DAMAGE = 1;
   const BLAST_SELF_DAMAGE = 10;
   const GOLD_COIN_VALUE = 1;
-  const DIAMOND_COIN_VALUE = 3;
+  const DIAMOND_COIN_VALUE = 2;
+  const DEMOLITION_COIN_BONUS = 5;
   const FUSE_TIME = 5.5;
   const BLAST_RADIUS = 4.25;
   const BLAST_RADIUS_PX = BLAST_RADIUS * TILE;
@@ -255,7 +256,8 @@
   const TIPS = [
     'Rock cannot be dug. If a tunnel dead-ends, try a different angle.',
     'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
-    'Gold is worth 1 coin and diamonds 3 coins when the house falls.',
+    'Gold is worth 1 coin and diamonds 2 coins when the house falls.',
+    'Every successful demolition adds 5 bonus coins to your bank.',
     'The fuse only starts once the charge is planted. Leave yourself a clear way out.',
     'You can keep digging during the fuse, but a tunnel you already dug is faster to run through.',
     'Any tile outside the red blast zones is safe when the fuse hits zero.',
@@ -4813,6 +4815,8 @@
     unlockLevel(currentLevel.number + 1);
 
     bankPendingLoot();
+    coins += DEMOLITION_COIN_BONUS;
+    saveValue(SAVE_COINS, coins);
     state = 'levelclear';
     clearInputs();
     updateHUD();
@@ -6952,6 +6956,9 @@
             carSummonInterval: POLICE_CAR_SUMMON_INTERVAL,
             heliGunDeploy: HELI_GUN_DEPLOY_TIME,
             heliGunSpinup: HELI_GUN_SPINUP_TIME,
+            goldCoinValue: GOLD_COIN_VALUE,
+            diamondCoinValue: DIAMOND_COIN_VALUE,
+            demolitionCoinBonus: DEMOLITION_COIN_BONUS,
             cameraPoliceTimerRate: CAMERA_POLICE_TIMER_RATE,
             policeDelay: POLICE_DELAY,
             policeWaveInterval: POLICE_WAVE_INTERVAL,
