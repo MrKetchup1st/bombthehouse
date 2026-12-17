@@ -59,7 +59,7 @@
   const CAMERA_SLOW_FACTOR = 0.75;
   // Level 4+ ground sensors cover the other half of the underground: rows
   // below the camera band, at the same horizontal scan radius. They are buried
-  // one-shot alarm nodes; entering their lower-half band breaks them.
+  // alarm nodes; detection does not destroy them, only the player mining one does.
   const SENSOR_FIRST_COL = CAMERA_FIRST_COL + CAMERA_SPACING / 2;
   const SENSOR_START_ROW = GROUND_ROW + CAMERA_SCAN_DEPTH;
   const SENSOR_ROW_MID = SENSOR_START_ROW + Math.floor((ROWS - SENSOR_START_ROW) / 2);
@@ -128,6 +128,7 @@
   const SAVE_BEST = 'bombthehouse.best.v1';
   const SAVE_SOUND = 'bombthehouse.sound.v1';
   const SAVE_COINS = 'bombthehouse.coins.v1';
+  const SAVE_SMG_UNLOCKED = 'bombthehouse.smg-unlocked.v1';
 
   const TARGET_COUNTS = [1];
   const TARGET_ROWS = {
@@ -260,19 +261,22 @@
     'Level 4+ introduces water pipes and buried ground sensors. Sensors watch the lower half; cameras watch the upper half.',
     'Breaking a water pipe takes two mining ticks. The burst flushes you toward the nearest camera or ground sensor, tearing through soil but not stone.',
     'A 3x3 water pipe splashes dirty water on you: walking and digging are slower for the next 20 blocks.',
-    'Ground sensors break after you enter their lower-half scan band, but they still call the police before they go down.',
-    'Press 1 (or the SMG button) to toggle the SMG; it starts inactive each house.',
+    'Ground sensors call the police when you enter their yellow lower-half scan band, but they only break when you mine their block.',
+    'The Sub machine gun unlocks in the Arsenal after you clear house 04 and is selected automatically; press 1 to equip it in a run.',
+    'The SMG starts unequipped each house. It cannot reload while equipped — mine 25 blocks while it is unequipped to reload it.',
+    'Equipping the SMG resets any blocks-mined reload progress you had built up while it was unequipped.',
     'SMG shots are hitscan — officer damage lands on the same frame as the yellow beam.',
     'SMG beams keep going past your cursor until they hit a solid block, the map edge, or an officer. They cannot pass through blocks.',
   ];
 
   const ABILITIES = [
-    { id: 'none', name: 'None', description: 'No special effects.', cost: 0 },
+    { id: 'none', name: 'None', description: 'No sidearm. Just your shovel.', cost: 0 },
     {
       id: 'smg',
       name: 'Sub machine gun',
-      description: 'Illegally obtained. The sub machine gun fires at your cursor; it 10-shots cops and has a 0.3 second cooldown.',
+      description: 'Illegally obtained. Fires at your cursor, 10-shots cops, has a 0.3 second cooldown, and reloads only while unequipped.',
       cost: 0,
+      unlockAfterLevel: 4,
     },
   ];
 
@@ -867,8 +871,8 @@
 
     // Level 4+: buried ground-sensor nodes. Their scan covers the lower half
     // (the complement of the camera band). They sit between camera columns so
-    // no vertical slice is watched from top to bottom, and they break once the
-    // player enters that lower-half band.
+    // no vertical slice is watched from top to bottom, and they only break when
+    // the player mines the sensor's block.
     const sensors = [];
     if (number >= PIPE_MIN_LEVEL) {
       for (let col = SENSOR_FIRST_COL; col < cols - 30; col += CAMERA_SPACING) {
@@ -3381,7 +3385,7 @@
   }
 
   function drawSmgReticle() {
-    if (!smgAim || selectedAbilityId !== 'smg') return;
+    if (!smgAim || selectedAbilityId !== 'smg' || !smgUnlocked) return;
     if (state !== 'playing' && state !== 'fuse') return;
     const x = smgAim.x;
     const y = smgAim.y;
@@ -3411,23 +3415,30 @@
   function drawStatusBadge() {
     if (!currentLevel || (state !== 'playing' && state !== 'fuse')) return;
     const rows = [];
-    if (selectedAbilityId === 'smg') {
+    if (selectedAbilityId === 'smg' && smgUnlocked) {
       if (!smgActive) {
+        const needsReload = smgAmmo < SMG_MAG_SIZE;
         rows.push({
           label: 'SMG OFF',
-          value: `PRESS 1 · ${smgAmmo}/${SMG_MAG_SIZE}`,
-          fraction: smgAmmo / SMG_MAG_SIZE,
+          value: needsReload
+            ? `R ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} · ${smgAmmo}/${SMG_MAG_SIZE}`
+            : `PRESS 1 · ${smgAmmo}/${SMG_MAG_SIZE}`,
+          fraction: needsReload ? smgMinedSinceReload / SMG_RELOAD_BLOCKS : smgAmmo / SMG_MAG_SIZE,
           color: '#c7d0d8',
         });
-      } else {
-        const reloading = smgAmmo <= 0;
+      } else if (smgAmmo <= 0) {
         rows.push({
-          label: reloading ? 'SMG RELOAD' : 'SMG ON',
-          value: reloading
-            ? `${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks`
-            : `${smgAmmo}/${SMG_MAG_SIZE}${smgAmmo < SMG_MAG_SIZE ? ` · R ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS}` : ''}`,
-          fraction: reloading ? smgMinedSinceReload / SMG_RELOAD_BLOCKS : smgAmmo / SMG_MAG_SIZE,
-          color: reloading ? '#ffd166' : '#fff36a',
+          label: 'SMG EMPTY',
+          value: 'UNEQUIP TO RELOAD',
+          fraction: 0,
+          color: '#ffd166',
+        });
+      } else {
+        rows.push({
+          label: 'SMG ON',
+          value: `${smgAmmo}/${SMG_MAG_SIZE}${smgAmmo < SMG_MAG_SIZE ? ' · UNEQUIP' : ''}`,
+          fraction: smgAmmo / SMG_MAG_SIZE,
+          color: '#fff36a',
         });
       }
     }
@@ -3574,6 +3585,7 @@
   let pausedFrom = null;
   let soundEnabled = true;
   let selectedAbilityId = 'none';
+  let smgUnlocked = false;
   let smgCooldown = 0;
   let smgHeld = false;
   let smgPointerId = null;
@@ -3762,7 +3774,7 @@
 
     setText(dom.sideLoot, `${itemsCollected} / ${currentLevel.totalItems}`);
     setText(dom.sideLevel, String(currentLevel.number));
-    setText(dom.tipText, selectedAbilityId === 'smg' ? smgTipText() : TIPS[(currentLevel.number - 1) % TIPS.length]);
+    setText(dom.tipText, selectedAbilityId === 'smg' && smgUnlocked ? smgTipText() : TIPS[(currentLevel.number - 1) % TIPS.length]);
   }
 
   function syncSoundUi() {
@@ -3965,6 +3977,7 @@
     sfx.init();
     score = 0;
     housesDemolished = 0;
+    if (selectedAbilityId === 'smg' && !smgUnlocked) selectedAbilityId = 'none';
     loadLevelData(number, false);
     state = 'playing';
     snapCamera();
@@ -4034,21 +4047,41 @@
     window.requestAnimationFrame(focusPrimary);
   }
 
+  function isAbilityUnlocked(ability) {
+    if (!ability) return false;
+    if (ability.id === 'smg') return smgUnlocked;
+    return !ability.unlockAfterLevel;
+  }
+
+  function unlockSmg() {
+    if (smgUnlocked) return false;
+    smgUnlocked = true;
+    saveValue(SAVE_SMG_UNLOCKED, '1');
+    if (selectedAbilityId !== 'smg') selectedAbilityId = 'smg';
+    syncSmgCursor();
+    syncAbilityButton();
+    return true;
+  }
+
   function abilityStripHTML() {
     const cards = ABILITIES.map((ability) => {
-      const selected = ability.id === selectedAbilityId;
+      const locked = !isAbilityUnlocked(ability);
+      const selected = !locked && ability.id === selectedAbilityId;
       const cost = `${ability.cost} coin${ability.cost === 1 ? '' : 's'}`;
-      return `<button class="ability-card${selected ? ' is-selected' : ''}" type="button" data-action="choose-ability" data-ability="${escapeHtml(ability.id)}" data-cost="${ability.cost}" aria-pressed="${selected}">
+      const description = locked
+        ? `Locked — clear house ${pad2(ability.unlockAfterLevel)} to unlock.`
+        : ability.description;
+      return `<button class="ability-card${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}" type="button" data-action="choose-ability" data-ability="${escapeHtml(ability.id)}" data-cost="${ability.cost}" aria-pressed="${selected}"${locked ? ' disabled aria-disabled="true" title="Clear house 04 to unlock"' : ''}>
         <span class="ability-head">
           <span class="ability-name">${escapeHtml(ability.name)}</span>
-          <span class="ability-cost">${cost}</span>
+          <span class="ability-cost">${escapeHtml(cost)}</span>
         </span>
-        <span class="ability-desc">${escapeHtml(ability.description)}</span>
+        <span class="ability-desc">${escapeHtml(description)}</span>
       </button>`;
     }).join('');
     return `
-      <div class="ability-strip" role="group" aria-label="Abilities">
-        <span class="ability-strip-label">Abilities</span>
+      <div class="ability-strip" role="group" aria-label="Arsenal">
+        <span class="ability-strip-label">Arsenal</span>
         <div class="ability-list">${cards}</div>
       </div>
     `;
@@ -4056,9 +4089,9 @@
 
   function menuHTML() {
     const no = currentLevel ? pad3(currentLevel.number) : '001';
-    const smgHint = selectedAbilityId === 'smg'
-      ? ' · <kbd>Mouse</kbd> aim &amp; hold to fire · in-run <kbd>1</kbd> toggles SMG'
-      : ' · in-run <kbd>1</kbd> toggles SMG';
+    const smgHint = selectedAbilityId === 'smg' && smgUnlocked
+      ? ' · <kbd>Mouse</kbd> aim &amp; hold to fire · in-run <kbd>1</kbd> equips/unequips SMG'
+      : '';
     return `
       <p class="overlay-kicker">Demolition order no. ${no}</p>
       <h2 class="overlay-title" id="overlayTitle"><span class="title-accent">Bomb</span><span class="title-line">the House</span></h2>
@@ -4169,9 +4202,11 @@
       openLevelSelectOverlay();
     } else if (action === 'choose-ability' && state === 'menu') {
       const id = button.dataset.ability;
-      if (id && id !== selectedAbilityId && ABILITIES.some((ability) => ability.id === id)) {
+      const chosen = ABILITIES.find((ability) => ability.id === id);
+      if (chosen && isAbilityUnlocked(chosen) && id !== selectedAbilityId) {
         selectedAbilityId = id;
         syncSmgCursor();
+        syncAbilityButton();
         openMenuOverlay();
       }
     } else if (action === 'choose-level' && state === 'menu') {
@@ -4261,6 +4296,7 @@
     if (item) collectItem(x, y, item);
 
     invalidateTerrain(x, y);
+    breakGroundSensorAt(x, y);
     updateHUD();
   }
 
@@ -4271,6 +4307,31 @@
       if (x >= pipe.x && x < pipe.x + pipe.size && y >= pipe.y && y < pipe.y + pipe.size) return pipe;
     }
     return null;
+  }
+
+  function sensorAtCell(x, y) {
+    if (!currentLevel || !currentLevel.sensors) return null;
+    for (const sensor of currentLevel.sensors) {
+      if (!sensor.destroyed && sensor.col === x && sensor.row === y) return sensor;
+    }
+    return null;
+  }
+
+  function breakGroundSensor(sensor) {
+    if (!sensor || sensor.destroyed) return false;
+    sensor.destroyed = true;
+    const px = cellPX(sensor.col);
+    const py = cellPX(sensor.row);
+    sparkBurst(px, py, '#9ceeff', 12);
+    smokeBurst(px, py, 3);
+    addFloater('SENSOR DOWN', px, py - 18, '#b8f4ff', 13, 0.9);
+    sfx.sensorDown();
+    return true;
+  }
+
+  function breakGroundSensorAt(x, y) {
+    const sensor = sensorAtCell(x, y);
+    return sensor ? breakGroundSensor(sensor) : false;
   }
 
   function lineCellsBetween(x0, y0, x1, y1) {
@@ -4328,7 +4389,8 @@
     let finalY = player.cy;
     for (const cell of cells) {
       const { x, y } = cell;
-      // A ground sensor should be entered (it is a one-shot lower-half alarm).
+      // A ground sensor should be entered (the flush trips the alarm but does
+      // not destroy the sensor, which only the player's mining can break).
       // For a surface camera, stop one cell short so the flush trips it rather
       // than destroying its post by landing underneath it.
       if (target.kind === 'camera' && x === target.x && y === target.y) break;
@@ -4689,6 +4751,13 @@
       return;
     }
 
+    let unlockedSmgNow = false;
+    if (currentLevel.number === 4) {
+      // SMG progression is permanent: clear house 04, and the item is added to
+      // the Arsenal for this and every later run.
+      unlockedSmgNow = unlockSmg();
+    }
+
     bankPendingLoot();
     state = 'levelclear';
     clearInputs();
@@ -4699,6 +4768,9 @@
     if (pendingSafe) sfx.win();
     else sfx.fail();
     openLevelClearOverlay(pendingSafe, bonus);
+    if (unlockedSmgNow) {
+      showToast('Arsenal unlocked: Sub machine gun — selected for your next house. Press 1 in a run to equip it.', 3200);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -4853,17 +4925,19 @@
   }
 
   // -------------------------------------------------------------------------
-  // Sub machine gun ability
+  // Arsenal SMG
   // -------------------------------------------------------------------------
 
   function syncSmgCursor() {
     if (!dom.game) return;
-    dom.game.classList.toggle('is-smg-armed', selectedAbilityId === 'smg');
+    dom.game.classList.toggle('is-smg-armed', selectedAbilityId === 'smg' && smgUnlocked);
   }
 
   function syncAbilityButton() {
     if (!dom.abilityToggle) return;
-    const on = smgActive && selectedAbilityId === 'smg';
+    const available = selectedAbilityId === 'smg' && smgUnlocked;
+    dom.abilityToggle.hidden = !available;
+    const on = available && smgActive;
     dom.abilityToggle.classList.toggle('is-on', on);
     dom.abilityToggle.setAttribute('aria-pressed', String(on));
     setText(dom.abilityToggleLabel, on ? 'SMG ON' : 'SMG OFF');
@@ -4879,12 +4953,23 @@
 
   function toggleSmgActive() {
     if (state !== 'playing' && state !== 'fuse') return false;
-    if (selectedAbilityId !== 'smg') {
-      // Pressing 1 also selects the SMG ability during a run.
-      selectedAbilityId = 'smg';
-      syncSmgCursor();
+    if (!smgUnlocked) {
+      showToast('The Sub machine gun is locked — clear house 04 to unlock it.', 1900);
+      return false;
     }
-    smgActive = !smgActive;
+    if (selectedAbilityId !== 'smg') {
+      showToast('The Sub machine gun is not in your Arsenal — select it from the main menu.', 1900);
+      return false;
+    }
+    const equipping = !smgActive;
+    let resetProgress = false;
+    if (equipping) {
+      // Equipping counts as drawing the weapon: any reload progress built while
+      // it was stowed is lost and reloading is disabled while it is in hand.
+      resetProgress = smgMinedSinceReload > 0;
+      smgMinedSinceReload = 0;
+    }
+    smgActive = equipping;
     if (!smgActive) stopSmgFiring();
     sfx.init();
     sfx.click();
@@ -4899,9 +4984,9 @@
     );
     showToast(
       smgActive
-        ? 'SMG active — hold left mouse or touch to fire at your cursor. Press 1 to deactivate.'
-        : 'SMG deactivated — press 1 to activate it again.',
-      1800
+        ? `SMG equipped — reloading is disabled until you press 1 to unequip.${resetProgress ? ' Reload progress reset.' : ''}`
+        : 'SMG unequipped — mining blocks now counts toward reloading.',
+      1900
     );
     updateSidePanel();
     syncAbilityButton();
@@ -4919,7 +5004,7 @@
   }
 
   function onSmgPointerDown(event) {
-    if (selectedAbilityId !== 'smg') return;
+    if (selectedAbilityId !== 'smg' || !smgUnlocked) return;
     if (state !== 'playing' && state !== 'fuse') return;
     if (event.button !== 0 || smgPointerId !== null) return;
     const aim = pointerToGameScreen(event);
@@ -4927,12 +5012,12 @@
     smgAim = aim;
     if (smgActive === false) {
       sfx.no();
-      showToast('SMG is inactive — press 1 to activate it first.', 1600);
+      showToast('SMG is unequipped — press 1 to equip it first.', 1600);
       return;
     }
     if (smgAmmo <= 0) {
       sfx.no();
-      showToast(`SMG empty — mine ${Math.max(1, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`, 1700);
+      showToast('SMG empty — press 1 to unequip, then mine blocks to reload it.', 1700);
       return;
     }
     smgHeld = true;
@@ -4945,7 +5030,7 @@
   }
 
   function onSmgPointerMove(event) {
-    if (selectedAbilityId !== 'smg') return;
+    if (selectedAbilityId !== 'smg' || !smgUnlocked) return;
     const aim = pointerToGameScreen(event);
     if (aim) smgAim = aim;
   }
@@ -5090,27 +5175,33 @@
   }
 
   function smgTipText() {
-    const reload = smgAmmo < SMG_MAG_SIZE
-      ? ` Reload: ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks mined.`
-      : ` Reloads after mining ${SMG_RELOAD_BLOCKS} blocks.`;
     if (!smgActive) {
       if (smgAmmo <= 0) {
-        return `SMG OFF — out of ammo. Press 1 to activate; mine ${Math.max(0, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload.`;
+        return `SMG OFF — press 1 to equip. Reload: ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks mined while unequipped.`;
       }
-      return `SMG OFF — press 1 to activate. ${smgAmmo}/${SMG_MAG_SIZE} rounds.${reload}`;
+      if (smgAmmo < SMG_MAG_SIZE) {
+        return `SMG OFF — press 1 to equip. ${smgAmmo}/${SMG_MAG_SIZE} rounds. Reload: ${smgMinedSinceReload}/${SMG_RELOAD_BLOCKS} blocks mined while unequipped.`;
+      }
+      return `SMG OFF — press 1 to equip. ${smgAmmo}/${SMG_MAG_SIZE} rounds.`;
     }
     if (smgAmmo <= 0) {
-      return `SMG empty — mine ${Math.max(0, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`;
+      return `SMG empty while equipped — press 1 to unequip, then mine ${Math.max(1, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} blocks to reload.`;
     }
-    return `SMG ${smgAmmo}/${SMG_MAG_SIZE} rounds. Hold mouse/touch to fire at your cursor.${reload}`;
+    if (smgAmmo < SMG_MAG_SIZE) {
+      return `SMG equipped — ${smgAmmo}/${SMG_MAG_SIZE} rounds. Reloading is disabled while equipped; press 1 to unequip.`;
+    }
+    return `SMG equipped — ${smgAmmo}/${SMG_MAG_SIZE} rounds. Hold mouse/touch to fire. Press 1 to unequip.`;
   }
 
   function refreshSmgTip() {
-    if (selectedAbilityId === 'smg' && currentLevel) setText(dom.tipText, smgTipText());
+    if (selectedAbilityId === 'smg' && smgUnlocked && currentLevel) setText(dom.tipText, smgTipText());
   }
 
   function noteBlocksMined(count = 1) {
-    if (selectedAbilityId !== 'smg' || !player) return;
+    if (selectedAbilityId !== 'smg' || !smgUnlocked || !player) return;
+    // The SMG only reloads while it is stowed (unequipped). Equipping it reset
+    // the counter, so mining with it in hand never advances reload progress.
+    if (smgActive) return;
     if (smgAmmo >= SMG_MAG_SIZE) return;
     smgMinedSinceReload += count;
     if (smgMinedSinceReload >= SMG_RELOAD_BLOCKS) {
@@ -5125,7 +5216,7 @@
   }
 
   function tryFireSmg() {
-    if (selectedAbilityId !== 'smg' || !smgActive || !player || !smgAim) return false;
+    if (selectedAbilityId !== 'smg' || !smgUnlocked || !smgActive || !player || !smgAim) return false;
     if (state !== 'playing' && state !== 'fuse') return false;
     if (smgCooldown > 0) return false;
     if (smgAmmo <= 0) return false;
@@ -5150,7 +5241,7 @@
     sfx.smg();
     if (hit.cop) damageCop(hit.cop);
     if (smgAmmo === 0) {
-      showToast(`SMG empty — mine ${Math.max(1, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`, 2100);
+      showToast('SMG empty — press 1 to unequip, then mine blocks to reload it.', 2100);
     }
     refreshSmgTip();
     return true;
@@ -5162,7 +5253,7 @@
       for (const shot of playerShots) shot.life -= dt;
       playerShots = playerShots.filter((shot) => shot.life > 0);
     }
-    if (selectedAbilityId === 'smg' && smgActive && smgHeld && smgCooldown <= 0 && smgAmmo > 0) {
+    if (selectedAbilityId === 'smg' && smgUnlocked && smgActive && smgHeld && smgCooldown <= 0 && smgAmmo > 0) {
       tryFireSmg();
     }
   }
@@ -5280,13 +5371,8 @@
     if (state !== 'playing' && state !== 'fuse') return;
     for (const sensor of currentLevel.sensors) {
       if (sensor.destroyed || !sensorSeesPlayer(sensor)) continue;
-      sensor.destroyed = true;
-      const px = cellPX(sensor.col);
-      const py = cellPX(sensor.row);
-      sparkBurst(px, py, '#9ceeff', 12);
-      smokeBurst(px, py, 3);
-      addFloater('SENSOR DOWN', px, py - 18, '#b8f4ff', 13, 0.9);
-      sfx.sensorDown();
+      // Detection only trips the alarm. The sensor itself survives until its
+      // block is mined by the player.
       if (!policeCalled) callPolice(null, 'sensor');
     }
   }
@@ -5935,8 +6021,8 @@
     const viewTop = camY - TILE;
     const viewBottom = camY + VIEW_H + TILE;
     ctx.save();
-    ctx.fillStyle = 'rgba(74, 215, 232, 0.095)';
-    ctx.strokeStyle = 'rgba(130, 231, 250, 0.23)';
+    ctx.fillStyle = 'rgba(255, 205, 64, 0.13)';
+    ctx.strokeStyle = 'rgba(255, 225, 112, 0.27)';
     ctx.lineWidth = 1;
     for (const sensor of currentLevel.sensors) {
       if (sensor.destroyed) continue;
@@ -6753,6 +6839,7 @@
       noteBlocksMined(1);
       invalidateTerrain(x, y);
     }
+    breakGroundSensorAt(x, y);
     return true;
   }
 
@@ -6824,7 +6911,13 @@
           overlayOpen: !dom.overlay.hidden,
           overlayKind: dom.overlay.dataset.kind || null,
           ability: selectedAbilityId,
+          arsenal: {
+            smgUnlocked,
+            selected: selectedAbilityId,
+            items: ABILITIES.map((ability) => ({ id: ability.id, name: ability.name, unlocked: isAbilityUnlocked(ability) })),
+          },
           smg: {
+            unlocked: smgUnlocked,
             active: smgActive,
             cooldown: smgCooldown,
             held: smgHeld,
@@ -7023,6 +7116,7 @@
 
     best = Math.max(0, Math.floor(loadNumber(SAVE_BEST, 0)));
     coins = Math.max(0, Math.floor(loadNumber(SAVE_COINS, 0)));
+    smgUnlocked = loadNumber(SAVE_SMG_UNLOCKED, 0) !== 0;
     soundEnabled = loadNumber(SAVE_SOUND, 1) !== 0;
     sfx.setEnabled(soundEnabled);
     syncSoundUi();

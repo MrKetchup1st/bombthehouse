@@ -122,31 +122,31 @@
                 <div class="overlay-actions">
                   <button class="btn btn-primary" type="button" data-action="start" data-primary>Play <span class="btn-arrow" aria-hidden="true">→</span></button>
                 </div>
-                <div class="ability-strip" role="group" aria-label="Abilities">
-                  <span class="ability-strip-label">Abilities</span>
+                <div class="ability-strip" role="group" aria-label="Arsenal">
+                  <span class="ability-strip-label">Arsenal</span>
                   <div class="ability-list">
                     <button class="ability-card is-selected" type="button" data-action="choose-ability" data-ability="none" data-cost="0" aria-pressed="true">
                       <span class="ability-head">
                         <span class="ability-name">None</span>
                         <span class="ability-cost">0 coins</span>
                       </span>
-                      <span class="ability-desc">No special effects.</span>
+                      <span class="ability-desc">No sidearm. Just your shovel.</span>
                     </button>
-                    <button class="ability-card" type="button" data-action="choose-ability" data-ability="smg" data-cost="0" aria-pressed="false">
+                    <button class="ability-card is-locked" type="button" data-action="choose-ability" data-ability="smg" data-cost="0" aria-pressed="false" disabled aria-disabled="true" title="Clear house 04 to unlock">
                       <span class="ability-head">
                         <span class="ability-name">Sub machine gun</span>
                         <span class="ability-cost">0 coins</span>
                       </span>
-                      <span class="ability-desc">Illegally obtained. The sub machine gun fires at your cursor; it 10-shots cops and has a 0.3 second cooldown.</span>
+                      <span class="ability-desc">Locked — clear house 04 to unlock.</span>
                     </button>
                   </div>
                 </div>
-                <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause · in-run <kbd>1</kbd> toggles SMG</p>
+                <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause · pick your gear in the Arsenal</p>
               </div>
             </div>
           </div>
 
-          <button class="ability-toggle" id="abilityToggle" type="button" data-action="toggle-smg" aria-pressed="false" title="Toggle SMG (1)">
+          <button class="ability-toggle" id="abilityToggle" type="button" data-action="toggle-smg" aria-pressed="false" title="Equip or unequip SMG (1)">
             <span class="ability-toggle-key" aria-hidden="true">1</span>
             <span id="abilityToggleLabel">SMG OFF</span>
           </button>
