@@ -263,6 +263,7 @@
     'Ground sensors break after you enter their lower-half scan band, but they still call the police before they go down.',
     'Press 1 (or the SMG button) to toggle the SMG; it starts inactive each house.',
     'SMG shots are hitscan — officer damage lands on the same frame as the yellow beam.',
+    'SMG beams keep going past your cursor until they hit a solid block, the map edge, or an officer. They cannot pass through blocks.',
   ];
 
   const ABILITIES = [
@@ -4964,24 +4965,113 @@
     };
   }
 
+  function smgRaycast(originX, originY, targetX, targetY) {
+    let dx = targetX - originX;
+    let dy = targetY - originY;
+    let len = Math.hypot(dx, dy);
+    if (len < 0.0001) {
+      const facing = player ? DIRS[player.facing] : null;
+      dx = facing ? facing.x : 1;
+      dy = facing ? facing.y : 0;
+      len = 1;
+    } else {
+      dx /= len;
+      dy /= len;
+    }
+
+    const cols = mapCols();
+    const solid = (x, y) => x >= 0 && x < cols && y >= GROUND_ROW && y < ROWS && !currentLevel.dug[y][x];
+    let mapX = Math.floor(originX / TILE);
+    let mapY = Math.floor(originY / TILE);
+    const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+    const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+    const tDeltaX = stepX === 0 ? Infinity : TILE / Math.abs(dx);
+    const tDeltaY = stepY === 0 ? Infinity : TILE / Math.abs(dy);
+    let tMaxX = stepX === 0 ? Infinity : (stepX > 0 ? (mapX + 1) * TILE - originX : originX - mapX * TILE) / Math.abs(dx);
+    let tMaxY = stepY === 0 ? Infinity : (stepY > 0 ? (mapY + 1) * TILE - originY : originY - mapY * TILE) / Math.abs(dy);
+    let t = 0;
+    let blockDist = Infinity;
+    let boundaryDist = Infinity;
+    const EPS = 1e-9;
+
+    // The entry cell (the player's tunnel) is ignored. The trace continues
+    // past the cursor until it meets an undug block, an officer, or the map
+    // boundary. On exact grid-corner crossings both side cells are tested too,
+    // so a shot cannot slip through a diagonal crack between two blocks.
+    for (let guard = 0; guard < 100000; guard++) {
+      if (tMaxX < tMaxY - EPS) {
+        t = tMaxX;
+        tMaxX += tDeltaX;
+        mapX += stepX;
+      } else if (tMaxY < tMaxX - EPS) {
+        t = tMaxY;
+        tMaxY += tDeltaY;
+        mapY += stepY;
+      } else {
+        t = tMaxX;
+        const nx = mapX + stepX;
+        const ny = mapY + stepY;
+        const sideBlocked = solid(nx, mapY) || solid(mapX, ny);
+        tMaxX += tDeltaX;
+        tMaxY += tDeltaY;
+        mapX = nx;
+        mapY = ny;
+        if (mapX < 0 || mapX >= cols || mapY < 0 || mapY >= ROWS) {
+          boundaryDist = t;
+          break;
+        }
+        if (sideBlocked || solid(mapX, mapY)) {
+          blockDist = t;
+          break;
+        }
+        continue;
+      }
+      if (mapX < 0 || mapX >= cols || mapY < 0 || mapY >= ROWS) {
+        boundaryDist = t;
+        break;
+      }
+      if (solid(mapX, mapY)) {
+        blockDist = t;
+        break;
+      }
+    }
+
+    const endDist = Math.min(blockDist, boundaryDist);
+    return {
+      dirX: dx,
+      dirY: dy,
+      blockDist,
+      boundaryDist,
+      endDist,
+      blocked: blockDist <= boundaryDist,
+    };
+  }
+
   function findSmgHit(originX, originY, targetX, targetY) {
-    const dx = targetX - originX;
-    const dy = targetY - originY;
-    const len2 = dx * dx + dy * dy;
-    if (len2 < 1) return null;
+    const ray = smgRaycast(originX, originY, targetX, targetY);
     let best = null;
     for (const cop of policeUnits) {
       if (cop.hp <= 0) continue;
       const cx = cellPX(cop.x);
       const cy = cellPX(cop.y) - 4;
-      const t = clamp(((cx - originX) * dx + (cy - originY) * dy) / len2, 0, 1);
-      const px = originX + dx * t;
-      const py = originY + dy * t;
-      const dist2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+      const rx = cx - originX;
+      const ry = cy - originY;
+      const along = rx * ray.dirX + ry * ray.dirY;
+      if (along < 0 || along > ray.endDist) continue;
+      const px = rx - ray.dirX * along;
+      const py = ry - ray.dirY * along;
+      const dist2 = px * px + py * py;
       if (dist2 > SMG_HIT_RADIUS * SMG_HIT_RADIUS) continue;
-      if (!best || t < best.t) best = { cop, t };
+      if (!best || along < best.t) best = { cop, t: along };
     }
-    return best;
+    return {
+      cop: best ? best.cop : null,
+      t: best ? best.t : ray.endDist,
+      endX: best ? cellPX(best.cop.x) : originX + ray.dirX * ray.endDist,
+      endY: best ? cellPX(best.cop.y) - 4 : originY + ray.dirY * ray.endDist,
+      blocked: ray.blocked,
+      endDist: ray.endDist,
+    };
   }
 
   function damageCop(cop) {
@@ -5045,13 +5135,11 @@
     const originX = pp.x;
     const originY = pp.y - 4;
     const hit = findSmgHit(originX, originY, target.x, target.y);
-    const endX = hit ? cellPX(hit.cop.x) : target.x;
-    const endY = hit ? cellPX(hit.cop.y) - 4 : target.y;
     playerShots.push({
       x1: originX,
       y1: originY,
-      x2: endX,
-      y2: endY,
+      x2: hit.endX,
+      y2: hit.endY,
       life: SMG_TRACER_LIFE,
       maxLife: SMG_TRACER_LIFE,
     });
@@ -5060,7 +5148,7 @@
     smgShotsFired++;
     smgAmmo = Math.max(0, smgAmmo - 1);
     sfx.smg();
-    if (hit) damageCop(hit.cop);
+    if (hit.cop) damageCop(hit.cop);
     if (smgAmmo === 0) {
       showToast(`SMG empty — mine ${Math.max(1, SMG_RELOAD_BLOCKS - smgMinedSinceReload)} more blocks to reload automatically.`, 2100);
     }
