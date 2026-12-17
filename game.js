@@ -265,7 +265,7 @@
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
     'Cameras spot you instantly and call the cops. Intact cameras shorten the first response; backup waves are every 45 seconds.',
     'Cops shoot on sight. Each hit costs 1 health.',
-    'The police helicopter needs a one-second gatling spin-up after you surface before it can fire.',
+    'The police helicopter needs one continuous second of direct line of sight before its gatling can fire.',
     'The helicopter sprays 75 rounds per second, but each round has only a 15% chance to hit you; the rest land beside you.',
     'Level 4+ introduces water pipes and buried ground sensors. Sensors watch the lower half; cameras watch the upper half.',
     'Breaking a water pipe takes two mining ticks. The burst flushes you toward the nearest camera or ground sensor, tearing through soil but not stone.',
@@ -5918,14 +5918,38 @@
     }
   }
 
-  function heliGunAim(hover = 0) {
+  function heliHasSight() {
+    if (!heli || !player || !currentLevel) return false;
+    const pp = playerPixel();
+    const targetX = pp.x;
+    const targetY = pp.y - 4;
+    const originX = heli.x;
+    const originY = heli.y;
+    const distance = Math.hypot(targetX - originX, targetY - originY);
+    if (distance < 1) return true;
+    // Sample the straight line at two-pixel intervals. Out-of-map sky cells are
+    // open; any undug underground cell blocks the shot.
+    const steps = Math.max(1, Math.ceil(distance / 2));
+    const dx = (targetX - originX) / steps;
+    const dy = (targetY - originY) / steps;
+    const cols = mapCols();
+    for (let i = 1; i <= steps; i++) {
+      const x = Math.floor((originX + dx * i) / TILE);
+      const y = Math.floor((originY + dy * i) / TILE);
+      if (y < 0 || y >= ROWS || x < 0 || x >= cols) continue;
+      if (y >= GROUND_ROW && !currentLevel.dug[y][x]) return false;
+    }
+    return true;
+  }
+
+  function heliGunAim(hover = 0, visible = true) {
     if (!heli || !player) {
       return { angle: HELI_GUN_REST_ANGLE, pivotX: 0, pivotY: 0, muzzleX: 0, muzzleY: 0 };
     }
     const pivotX = heli.x + HELI_GUN_PIVOT_X;
     const pivotY = heli.y + hover + HELI_GUN_PIVOT_Y;
     let angle = HELI_GUN_REST_ANGLE;
-    if (player.cy <= GROUND_ROW) {
+    if (visible) {
       const pp = playerPixel();
       const dx = pivotX - pp.x;
       const dy = (pp.y - 4) - pivotY;
@@ -5946,9 +5970,9 @@
     if (!heli || !player) return;
     const targetX = cellPX(player.cx) + HELI_OFFSET_X;
     heli.x += (targetX - heli.x) * (1 - Math.exp(-dt * HELI_FOLLOW_RATE));
-    const aim = heliGunAim(0);
+    const hasSight = heliHasSight();
+    const aim = heliGunAim(0, hasSight);
     heli.gunAngle = aim.angle;
-    const surfaced = player.cy <= GROUND_ROW;
     const armed = policeWave >= 2;
     if (armed) {
       heli.gunDeploy = Math.min(1, heli.gunDeploy + dt / HELI_GUN_DEPLOY_TIME);
@@ -5956,12 +5980,12 @@
       heli.gunDeploy = 0;
     }
     const ready = armed && heli.gunDeploy >= 1;
-    if (ready && surfaced) {
+    if (ready && hasSight) {
       heli.spinup = Math.min(1, heli.spinup + dt / HELI_GUN_SPINUP_TIME);
     } else {
       heli.spinup = 0;
     }
-    const revved = ready && surfaced && heli.spinup >= 1;
+    const revved = ready && hasSight && heli.spinup >= 1;
     const idleSpin = armed ? HELI_GUN_IDLE_SPIN : 0;
     heli.spin = (heli.spin + dt * (idleSpin + (HELI_GUN_MAX_SPIN - idleSpin) * heli.spinup)) % (Math.PI * 2);
     heli.muzzleFlash = Math.max(0, heli.muzzleFlash - dt);
@@ -6424,7 +6448,8 @@
     if (!heli || !player) return;
     const pp = playerPixel();
     const hover = Math.sin(t * 2.4) * 2.2;
-    const gun = heliGunAim(hover);
+    const hasSight = heliHasSight();
+    const gun = heliGunAim(hover, hasSight);
     ctx.save();
     ctx.translate(heli.x, heli.y + hover);
 
@@ -7103,6 +7128,8 @@
             })),
             heli: heli ? {
               x: heli.x,
+              y: heli.y,
+              hasSight: heliHasSight(),
               shots: heli.shotsFired,
               hits: heli.hits,
               misses: heli.misses,
@@ -7111,7 +7138,7 @@
               spinup: heli.spinup,
               armed: policeWave >= 2,
               ready: policeWave >= 2 && heli.gunDeploy >= 1,
-              revved: policeWave >= 2 && heli.gunDeploy >= 1 && heli.spinup >= 1 && player && player.cy <= GROUND_ROW,
+              revved: policeWave >= 2 && heli.gunDeploy >= 1 && heli.spinup >= 1 && heliHasSight(),
               shotTimer: heli.shotTimer,
               spin: heli.spin,
               muzzleFlash: heli.muzzleFlash,
