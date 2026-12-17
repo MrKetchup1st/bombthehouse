@@ -440,6 +440,22 @@ canvas {
   touch-action: none;
 }
 
+#game.is-dungeon-cursor {
+  cursor: none;
+  touch-action: none;
+}
+
+/* The dungeon draws its own HUD and controls legend. */
+.app.is-dungeon .hud,
+.app.is-dungeon .side,
+.app.is-dungeon .ability-toggle {
+  display: none;
+}
+
+.app.is-dungeon .stage {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* ---------- Fuse / safety chip ---------- */
 
 .frame-chip {
