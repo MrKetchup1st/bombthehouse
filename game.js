@@ -100,7 +100,7 @@
   const HELI_OFFSET_X = 96;
   const HELI_GUN_PIVOT_X = -15;
   const HELI_GUN_PIVOT_Y = 4;
-  const HELI_GUN_LENGTH = 34;
+  const HELI_GUN_LENGTH = 50;
   const HELI_GUN_BARRELS = 6;
   const HELI_GUN_DEPLOY_TIME = 1.2;
   const HELI_GUN_SPINUP_TIME = 1;
@@ -6329,87 +6329,87 @@
     const barrels = [];
     for (let i = 0; i < HELI_GUN_BARRELS; i++) {
       const phase = heli.spin + i * (Math.PI * 2 / HELI_GUN_BARRELS);
-      barrels.push({ y: Math.sin(phase) * 3.05, depth: Math.cos(phase) });
+      barrels.push({ y: Math.sin(phase) * 2.05, depth: Math.cos(phase) });
     }
     barrels.sort((a, b) => a.depth - b.depth);
 
-    const barrelWidth = Math.max(0.8, length - 6.5);
+    const barrelWidth = Math.max(0.6, length - 5.0);
     // Central shaft, visible between the revolving barrels.
-    fillRoundRect(ctx, -length, -0.85, barrelWidth, 1.7, 0.85, '#4a5462');
+    fillRoundRect(ctx, -length, -0.5, barrelWidth, 1.0, 0.5, '#4a5462');
     for (const barrel of barrels) {
       const shade = barrel.depth > 0.35
         ? '#b8c2cf'
         : barrel.depth > -0.35
           ? '#818c9c'
           : '#4e5968';
-      fillRoundRect(ctx, -length, barrel.y - 1.0, barrelWidth, 2.0, 1.0, shade);
+      fillRoundRect(ctx, -length, barrel.y - 0.65, barrelWidth, 1.3, 0.65, shade);
       if (barrel.depth > 0.2) {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
-        ctx.fillRect(-length + 2, barrel.y - 0.78, Math.max(0, barrelWidth - 4), 0.5);
+        ctx.fillRect(-length + 2, barrel.y - 0.48, Math.max(0, barrelWidth - 4), 0.32);
       }
     }
 
     if (length > 5) {
       // Two support clamps, then the muzzle bracket and its rotating muzzles.
       for (const rx of [-length * 0.82, -length * 0.5]) {
-        fillRoundRect(ctx, rx - 1.25, -4.55, 2.5, 9.1, 1.15, '#303843');
+        fillRoundRect(ctx, rx - 0.9, -3.2, 1.8, 6.4, 0.9, '#303843');
         ctx.strokeStyle = '#111821';
         ctx.lineWidth = 0.8;
-        roundRectPath(ctx, rx - 1.25, -4.55, 2.5, 9.1, 1.15);
+        roundRectPath(ctx, rx - 0.9, -3.2, 1.8, 6.4, 0.9);
         ctx.stroke();
         ctx.fillStyle = 'rgba(226, 235, 248, 0.28)';
-        ctx.fillRect(rx - 0.55, -4.1, 0.75, 8.2);
+        ctx.fillRect(rx - 0.35, -2.85, 0.55, 5.7);
       }
-      fillRoundRect(ctx, -length - 2.2, -5.0, 3.3, 10, 1.35, '#3b444f');
+      fillRoundRect(ctx, -length - 1.5, -3.4, 2.2, 6.8, 0.9, '#3b444f');
       ctx.strokeStyle = '#121922';
       ctx.lineWidth = 0.9;
-      roundRectPath(ctx, -length - 2.2, -5.0, 3.3, 10, 1.35);
+      roundRectPath(ctx, -length - 1.5, -3.4, 2.2, 6.8, 0.9);
       ctx.stroke();
       ctx.fillStyle = '#121922';
       for (const barrel of barrels) {
         ctx.beginPath();
-        ctx.arc(-length - 1.1, barrel.y, 0.82, 0, Math.PI * 2);
+        ctx.arc(-length - 0.9, barrel.y, 0.55, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
     // Rotor housing / motor at the mounting end.
-    fillRoundRect(ctx, -13.2, -5.8, 13.2, 11.6, 3.4, '#4b5461');
+    fillRoundRect(ctx, -13.2, -4.8, 13.2, 9.6, 2.8, '#4b5461');
     ctx.strokeStyle = '#141b24';
     ctx.lineWidth = 1.15;
-    roundRectPath(ctx, -13.2, -5.8, 13.2, 11.6, 3.4);
+    roundRectPath(ctx, -13.2, -4.8, 13.2, 9.6, 2.8);
     ctx.stroke();
     ctx.fillStyle = 'rgba(228, 237, 250, 0.2)';
-    ctx.fillRect(-12.2, -5.1, 11.2, 1.35);
+    ctx.fillRect(-12.2, -4.1, 11.2, 1.1);
     ctx.fillStyle = 'rgba(7, 12, 20, 0.45)';
-    ctx.fillRect(-9.6, -4.7, 1, 9.4);
+    ctx.fillRect(-9.6, -3.9, 1, 7.8);
     ctx.fillStyle = '#2c343f';
     ctx.beginPath();
-    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#151c26';
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = 'rgba(226, 235, 248, 0.22)';
     ctx.beginPath();
-    ctx.arc(-0.8, -1.2, 1.7, 0, Math.PI * 2);
+    ctx.arc(-0.8, -1.2, 1.35, 0, Math.PI * 2);
     ctx.fill();
 
     if (heli.muzzleFlash > 0) {
       const k = clamp(heli.muzzleFlash / 0.07, 0, 1);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.translate(-length - 5.5, 0);
+      ctx.translate(-length - 4.6, 0);
       ctx.fillStyle = `rgba(255, 219, 130, ${0.85 * k})`;
       ctx.beginPath();
-      ctx.moveTo(8, 0);
-      ctx.lineTo(-2, -7 * k);
-      ctx.lineTo(-9, 0);
-      ctx.lineTo(-2, 7 * k);
+      ctx.moveTo(7, 0);
+      ctx.lineTo(-2, -5.2 * k);
+      ctx.lineTo(-8, 0);
+      ctx.lineTo(-2, 5.2 * k);
       ctx.closePath();
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(0, 0, 3.6 * k, 0, Math.PI * 2);
+      ctx.arc(0, 0, 2.8 * k, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
