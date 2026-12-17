@@ -48,11 +48,12 @@
   const DIG_TIME = 0.135;
   const EXPLOSION_DELAY = 2.35;
   // Level 2+ surveillance. Cameras scan the top six underground rows within
-  // eight blocks of their post; seeing the player calls the police immediately.
+  // six blocks of their post; seeing the player calls the police immediately.
   // The alert bar is full only while the camera has the player in view.
   const CAMERA_FIRST_COL = 50;
   const CAMERA_SPACING = 100;
-  const CAMERA_SCAN_RADIUS = 8;
+  // Horizontal half-width. Height/depth stays CAMERA_SCAN_DEPTH.
+  const CAMERA_SCAN_RADIUS = 6;
   const CAMERA_SCAN_DEPTH = 6;
   const CAMERA_HOUSE_CLEARANCE = 12;
   // Cameras slow both walking through old tunnel and digging new soil.
@@ -6877,6 +6878,9 @@
             pipeHitsToBreak: PIPE_HITS_TO_BREAK,
             dirtyWaterBlocks: DIRTY_WATER_BLOCKS,
             dirtyWaterSlowFactor: DIRTY_WATER_SLOW_FACTOR,
+            cameraScanRadius: CAMERA_SCAN_RADIUS,
+            cameraScanDepth: CAMERA_SCAN_DEPTH,
+            cameraScanEndRow: GROUND_ROW + CAMERA_SCAN_DEPTH - 1,
             sensorScanStartRow: SENSOR_START_ROW,
             sensorScanRadius: CAMERA_SCAN_RADIUS,
             heliOfficerSpeedBuff: HELI_OFFICER_SPEED_BUFF,
