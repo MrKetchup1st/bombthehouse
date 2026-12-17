@@ -929,24 +929,20 @@ canvas {
 }
 
 .ability-card.is-locked {
-  border-color: rgba(255, 236, 210, 0.08);
-  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(255, 236, 210, 0.14);
+  background: rgba(255, 255, 255, 0.03);
   color: var(--muted-2);
-  cursor: not-allowed;
-  opacity: 0.66;
+  cursor: pointer;
+  opacity: 0.82;
 }
 
 .ability-card.is-locked:hover {
-  border-color: rgba(255, 236, 210, 0.08);
-  background: rgba(255, 255, 255, 0.025);
+  border-color: rgba(255, 168, 92, 0.5);
+  background: rgba(255, 154, 82, 0.1);
 }
 
 .ability-card.is-locked .ability-name {
   color: var(--muted-2);
-}
-
-.ability-card.is-locked .ability-cost {
-  color: var(--muted);
 }
 
 .ability-name {

@@ -264,7 +264,7 @@
     'Breaking a water pipe takes two mining ticks. The burst flushes you toward the nearest camera or ground sensor, tearing through soil but not stone.',
     'A 3x3 water pipe splashes dirty water on you: walking and digging are slower for the next 20 blocks.',
     'Ground sensors call the police when you enter their yellow lower-half scan band, but they only break when you mine their block.',
-    'The Sub machine gun unlocks in the Arsenal after you clear house 04 and is selected automatically; press 1 to equip it in a run.',
+    'The Sub machine gun costs 100 coins to unlock in the Arsenal. Once bought, it is selected automatically — press 1 to equip it in a run.',
     'The SMG starts unequipped each house. It cannot reload while equipped — mine 25 blocks while it is unequipped to reload it.',
     'Equipping the SMG resets any blocks-mined reload progress you had built up while it was unequipped.',
     'SMG shots are hitscan — officer damage lands on the same frame as the yellow beam.',
@@ -278,8 +278,7 @@
       id: 'smg',
       name: 'Sub machine gun',
       description: 'Illegally obtained. Fires at your cursor, 10-shots cops, has a 0.3 second cooldown, and reloads only while unequipped.',
-      cost: 0,
-      unlockAfterLevel: 4,
+      cost: 100,
     },
   ];
 
@@ -4076,8 +4075,7 @@
 
   function isAbilityUnlocked(ability) {
     if (!ability) return false;
-    if (ability.id === 'smg') return smgUnlocked;
-    return !ability.unlockAfterLevel;
+    return ability.id !== 'smg' || smgUnlocked;
   }
 
   function unlockSmg() {
@@ -4092,16 +4090,24 @@
 
   function abilityStripHTML() {
     const cards = ABILITIES.map((ability) => {
-      const locked = !isAbilityUnlocked(ability);
-      const selected = !locked && ability.id === selectedAbilityId;
+      const unlocked = isAbilityUnlocked(ability);
+      const locked = !unlocked;
+      const selected = unlocked && ability.id === selectedAbilityId;
       const cost = `${ability.cost} coin${ability.cost === 1 ? '' : 's'}`;
+      const canAfford = coins >= ability.cost;
+      const costLabel = unlocked && ability.cost > 0 ? 'Unlocked' : cost;
       const description = locked
-        ? `Locked — clear house ${pad2(ability.unlockAfterLevel)} to unlock.`
+        ? (canAfford
+          ? `Unlock for ${cost} — click to buy.`
+          : `Unlock for ${cost} — you have ${coins}.`)
         : ability.description;
-      return `<button class="ability-card${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}" type="button" data-action="choose-ability" data-ability="${escapeHtml(ability.id)}" data-cost="${ability.cost}" aria-pressed="${selected}"${locked ? ' disabled aria-disabled="true" title="Clear house 04 to unlock"' : ''}>
+      const title = locked
+        ? (canAfford ? `Unlock for ${cost}` : `Need ${ability.cost - coins} more coins to unlock`)
+        : ability.name;
+      return `<button class="ability-card${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}" type="button" data-action="choose-ability" data-ability="${escapeHtml(ability.id)}" data-cost="${ability.cost}" aria-pressed="${selected}" title="${escapeHtml(title)}">
         <span class="ability-head">
           <span class="ability-name">${escapeHtml(ability.name)}</span>
-          <span class="ability-cost">${escapeHtml(cost)}</span>
+          <span class="ability-cost">${escapeHtml(costLabel)}</span>
         </span>
         <span class="ability-desc">${escapeHtml(description)}</span>
       </button>`;
@@ -4234,7 +4240,22 @@
     } else if (action === 'choose-ability' && state === 'menu') {
       const id = button.dataset.ability;
       const chosen = ABILITIES.find((ability) => ability.id === id);
-      if (chosen && isAbilityUnlocked(chosen) && id !== selectedAbilityId) {
+      if (!chosen) return;
+      if (!isAbilityUnlocked(chosen)) {
+        if (chosen.id === 'smg' && coins >= chosen.cost) {
+          coins -= chosen.cost;
+          saveValue(SAVE_COINS, coins);
+          unlockSmg();
+          updateHUD();
+          openMenuOverlay();
+          showToast(`Sub machine gun unlocked for ${chosen.cost} coins.`, 2100);
+        } else {
+          const needed = Math.max(0, chosen.cost - coins);
+          showToast(`Need ${needed} more coin${needed === 1 ? '' : 's'} to unlock the Sub machine gun.`, 2100);
+        }
+        return;
+      }
+      if (id !== selectedAbilityId) {
         selectedAbilityId = id;
         syncSmgCursor();
         syncAbilityButton();
@@ -4786,13 +4807,6 @@
     // house never relocks anything, and house 12 has no selectable successor.
     unlockLevel(currentLevel.number + 1);
 
-    let unlockedSmgNow = false;
-    if (currentLevel.number === 4) {
-      // SMG progression is permanent: clear house 04, and the item is added to
-      // the Arsenal for this and every later run.
-      unlockedSmgNow = unlockSmg();
-    }
-
     bankPendingLoot();
     state = 'levelclear';
     clearInputs();
@@ -4803,9 +4817,6 @@
     if (pendingSafe) sfx.win();
     else sfx.fail();
     openLevelClearOverlay(pendingSafe, bonus);
-    if (unlockedSmgNow) {
-      showToast('Arsenal unlocked: Sub machine gun — selected for your next house. Press 1 in a run to equip it.', 3200);
-    }
   }
 
   // -------------------------------------------------------------------------
@@ -4989,7 +5000,7 @@
   function toggleSmgActive() {
     if (state !== 'playing' && state !== 'fuse') return false;
     if (!smgUnlocked) {
-      showToast('The Sub machine gun is locked — clear house 04 to unlock it.', 1900);
+      showToast('The Sub machine gun is locked — unlock it in the Arsenal for 100 coins.', 1900);
       return false;
     }
     if (selectedAbilityId !== 'smg') {
