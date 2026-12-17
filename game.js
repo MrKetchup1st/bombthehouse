@@ -110,7 +110,11 @@
   const HELI_GUN_SWIVEL = Math.PI / 12;
   const HELI_GUN_MIN_ANGLE = HELI_GUN_REST_ANGLE - HELI_GUN_SWIVEL;
   const HELI_GUN_MAX_ANGLE = HELI_GUN_REST_ANGLE + HELI_GUN_SWIVEL;
-  const HELI_SHOT_INTERVAL = 0.1;
+  // Gatling: 75 rounds/s. Each round gets an independent 15% hit roll; the
+  // other 85% are cosmetic tracers that land to either side of the player.
+  const HELI_SHOTS_PER_SECOND = 75;
+  const HELI_HIT_CHANCE = 0.15;
+  const HELI_SHOT_INTERVAL = 1 / HELI_SHOTS_PER_SECOND;
   const HELI_OFFICER_SPEED_BUFF = 1.2;
   const POLICE_HIT_FEEDBACK_COOLDOWN = 0.12;
   // Police cars drive in from off-screen, then rest on the surface until the
@@ -260,6 +264,7 @@
     'Cameras spot you instantly and call the cops. Intact cameras shorten the first response; backup waves are every 45 seconds.',
     'Cops shoot on sight. Each hit costs 1 health.',
     'The police helicopter needs a one-second gatling spin-up after you surface before it can fire.',
+    'The helicopter sprays 75 rounds per second, but each round has only a 15% chance to hit you; the rest land beside you.',
     'Level 4+ introduces water pipes and buried ground sensors. Sensors watch the lower half; cameras watch the upper half.',
     'Breaking a water pipe takes two mining ticks. The burst flushes you toward the nearest camera or ground sensor, tearing through soil but not stone.',
     'A 3x3 water pipe splashes dirty water on you: walking and digging are slower for the next 20 blocks.',
@@ -5483,6 +5488,8 @@
       y: 50,
       shotTimer: 1.0,
       shotsFired: 0,
+      hits: 0,
+      misses: 0,
       gunAngle: HELI_GUN_REST_ANGLE,
       gunDeploy: 0,
       spinup: 0,
@@ -5722,10 +5729,39 @@
     });
   }
 
+  function spawnHeliMissShot(originX, originY) {
+    if (!player) return;
+    const pp = playerPixel();
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const spread = 24 + Math.random() * 48;
+    policeShots.push({
+      x1: originX,
+      y1: originY,
+      x2: pp.x + side * spread,
+      y2: pp.y + 10 + Math.random() * 8,
+      life: 0.12,
+      maxLife: 0.12,
+    });
+  }
+
   function firePoliceShot(originX, originY) {
     spawnPoliceShot(originX, originY);
     sfx.gunshot();
     policeHit();
+  }
+
+  function fireHeliRound(originX, originY) {
+    heli.shotsFired++;
+    heli.muzzleFlash = 0.07;
+    if (Math.random() < HELI_HIT_CHANCE) {
+      heli.hits++;
+      spawnPoliceShot(originX, originY);
+      policeHit();
+    } else {
+      heli.misses++;
+      spawnHeliMissShot(originX, originY);
+    }
+    sfx.gunshot();
   }
 
   function policeHit() {
@@ -5928,11 +5964,9 @@
     if (revved) {
       heli.shotTimer -= dt;
       let fired = 0;
-      while (heli.shotTimer <= 0 && fired < 2) {
+      while (heli.shotTimer <= 0 && fired < 8) {
         heli.shotTimer += HELI_SHOT_INTERVAL;
-        heli.shotsFired++;
-        heli.muzzleFlash = 0.07;
-        firePoliceShot(aim.muzzleX, aim.muzzleY);
+        fireHeliRound(aim.muzzleX, aim.muzzleY);
         fired++;
       }
     } else {
@@ -6910,6 +6944,8 @@
             copWalk: COP_WALK_TIME,
             copShot: COP_SHOT_INTERVAL,
             heliShot: HELI_SHOT_INTERVAL,
+            heliShotsPerSecond: HELI_SHOTS_PER_SECOND,
+            heliHitChance: HELI_HIT_CHANCE,
             copChargeReach: COP_CHARGE_REACH,
             copChargeFuse: COP_CHARGE_FUSE,
             copChargeCooldown: COP_CHARGE_COOLDOWN,
@@ -7061,6 +7097,8 @@
             heli: heli ? {
               x: heli.x,
               shots: heli.shotsFired,
+              hits: heli.hits,
+              misses: heli.misses,
               gunAngleDeg: heli.gunAngle * 180 / Math.PI,
               gunDeploy: heli.gunDeploy,
               spinup: heli.spinup,
