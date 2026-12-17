@@ -80,6 +80,7 @@
   // device, stopping at stone. Big 3x3 pipes also cause dirty water.
   const PIPE_MIN_LEVEL = 4;
   const PIPE_HITS_TO_BREAK = 2;
+  const ROCK_MINING_TICKS = 5;
   const DIRTY_WATER_BLOCKS = 20;
   // Hidden 2x2 dungeon doors appear once per house from house 6 onward. They
   // must sit in the bottom five rows, at least 50 empty blocks from the house,
@@ -332,7 +333,7 @@
   ];
 
   const TIPS = [
-    'Rock cannot be dug. If a tunnel dead-ends, try a different angle.',
+    'Rocks take five mining ticks to crack. Keep pushing into one to break it.',
     'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
     'Gold is worth 1 coin and diamonds 2 coins when the house falls.',
     'Every successful demolition adds 5 bonus coins to your bank.',
@@ -713,6 +714,10 @@
         noise(0.08, { vol: 0.18, freq: 2600, freqTo: 900, type: 'bandpass', q: 0.8 });
         tone(190, 0.09, { type: 'square', vol: 0.08, slideTo: 110 });
       },
+      rockHit() {
+        noise(0.055, { vol: 0.13, freq: 2200, freqTo: 700, type: 'bandpass', q: 0.9 });
+        tone(175, 0.06, { type: 'square', vol: 0.065, slideTo: 108 });
+      },
       pipeBurst() {
         noise(0.75, { vol: 0.34, freq: 1400, freqTo: 140, type: 'lowpass', q: 0.6 });
         noise(0.4, { vol: 0.18, freq: 3200, freqTo: 1200, type: 'bandpass', q: 0.5, when: 0.05 });
@@ -1021,6 +1026,12 @@
       }
     }
 
+    // Each intact rock needs five stationary mining ticks. The parallel health
+    // map is read by the rock renderer and the player's rock-hit handler.
+    const rockHp = Array.from({ length: ROWS }, (_, y) =>
+      Array.from({ length: cols }, (_, x) => (tiles[y][x] === 'rock' ? ROCK_MINING_TICKS : 0))
+    );
+
     const level = {
       number,
       cols,
@@ -1041,6 +1052,7 @@
       tiles,
       dug,
       items,
+      rockHp,
       itemCoords,
       cameras,
       sensors,
@@ -1720,6 +1732,31 @@
     c.lineTo(cx - 2, cy + 6);
     c.lineTo(cx + 2, cy + 12);
     c.stroke();
+
+    // Progressive cracks show how many of the five mining ticks remain.
+    const rockHp = level.rockHp && level.rockHp[y] ? level.rockHp[y][x] : ROCK_MINING_TICKS;
+    const rockDamage = clamp(ROCK_MINING_TICKS - rockHp, 0, ROCK_MINING_TICKS);
+    const crackPaths = [
+      [[-10, -8], [-3, -2], [-1, 5]],
+      [[10, -10], [3, -3], [7, 3]],
+      [[-8, 10], [-1, 4], [5, 10]],
+      [[-3, -15], [1, -6], [-3, -1]],
+    ];
+    for (let i = 0; i < rockDamage; i++) {
+      const path = crackPaths[i % crackPaths.length];
+      c.strokeStyle = 'rgba(22, 17, 14, 0.78)';
+      c.lineWidth = 1.25;
+      c.beginPath();
+      c.moveTo(cx + path[0][0], cy + path[0][1]);
+      for (let j = 1; j < path.length; j++) c.lineTo(cx + path[j][0], cy + path[j][1]);
+      c.stroke();
+      c.strokeStyle = 'rgba(255, 246, 230, 0.32)';
+      c.lineWidth = 0.7;
+      c.beginPath();
+      c.moveTo(cx + path[0][0] + 1, cy + path[0][1] - 1);
+      for (let j = 1; j < path.length; j++) c.lineTo(cx + path[j][0] + 1, cy + path[j][1] - 1);
+      c.stroke();
+    }
     c.restore();
 
     trace();
@@ -6102,6 +6139,7 @@
       stepParity: 0,
       digStep: false,
       pipeHit: null,
+      rockHit: null,
     };
   }
 
@@ -6641,6 +6679,42 @@
     updateHUD();
   }
 
+  function ensureRockHp() {
+    if (!currentLevel) return;
+    if (!currentLevel.rockHp) {
+      currentLevel.rockHp = Array.from({ length: ROWS }, (_, y) =>
+        Array.from({ length: currentLevel.cols }, (_, x) =>
+          currentLevel.tiles[y][x] === 'rock' ? ROCK_MINING_TICKS : 0
+        )
+      );
+    }
+  }
+
+  function hitRock(x, y) {
+    if (!currentLevel || !isUnderground(x, y) || currentLevel.tiles[y][x] !== 'rock') return false;
+    ensureRockHp();
+    const px = cellPX(x);
+    const py = cellPX(y);
+    const hp = Math.max(1, currentLevel.rockHp[y][x] || ROCK_MINING_TICKS);
+    const next = hp - 1;
+    currentLevel.rockHp[y][x] = next;
+    bumpBurst(px, py);
+    sfx.rockHit();
+    if (!reduceMotion) shake = Math.max(shake, next > 0 ? 1.2 : 2.2);
+
+    if (next > 0) {
+      addFloater(`ROCK ${next}/${ROCK_MINING_TICKS}`, px, py - 30, '#ece5d8', 13, 0.75);
+      invalidateTerrain(x, y);
+      return false;
+    }
+
+    currentLevel.rockHp[y][x] = 0;
+    currentLevel.tiles[y][x] = 'dirt';
+    addFloater('ROCK BREAKS', px, py - 30, '#fff5df', 14, 0.9);
+    digCell(x, y);
+    return true;
+  }
+
   function pipeAtCell(x, y) {
     if (!currentLevel || !currentLevel.pipes) return null;
     for (const pipe of currentLevel.pipes) {
@@ -6762,6 +6836,7 @@
       player.moving = false;
       player.digStep = false;
       player.pipeHit = null;
+      player.rockHit = null;
       snapCamera();
       refreshStanding();
     }
@@ -6839,7 +6914,25 @@
     const nx = player.cx + dir.x;
     const ny = player.cy + dir.y;
     if (!isUnderground(nx, ny)) return false;
-    if (currentLevel.tiles[ny][nx] === 'rock') return false;
+    if (currentLevel.tiles[ny][nx] === 'rock') {
+      // Rock is a stationary mining tick. The player stays put for all five
+      // cracks; the fifth tick breaks the rock and leaves the cell open.
+      const here = { x: player.cx, y: player.cy };
+      player.from = here;
+      player.to = here;
+      player.moving = true;
+      player.t = 0;
+      player.duration = DIG_TIME;
+      player.facing = dirName;
+      player.digStep = true;
+      player.pipeHit = null;
+      player.rockHit = { x: nx, y: ny };
+      player.stepParity ^= 1;
+      bumpCooldown = 0;
+      standingTarget = -1;
+      dom.touchBomb.classList.remove('is-ready');
+      return true;
+    }
 
     const pipe = pipeAtCell(nx, ny);
     if (pipe) {
@@ -6854,6 +6947,7 @@
       player.facing = dirName;
       player.digStep = true;
       player.pipeHit = pipe;
+      player.rockHit = null;
       player.stepParity ^= 1;
       bumpCooldown = 0;
       standingTarget = -1;
@@ -6875,6 +6969,7 @@
     player.facing = dirName;
     player.digStep = !wasDug;
     player.pipeHit = null;
+    player.rockHit = null;
     player.stepParity ^= 1;
     if (wasDug && visualTime - lastMoveSfxAt >= 0.06) {
       sfx.step();
@@ -6921,18 +7016,23 @@
         player.t = player.duration;
         player.moving = false;
         const pipeHit = player.pipeHit;
+        const rockHit = player.rockHit;
         player.pipeHit = null;
+        player.rockHit = null;
         player.digStep = false;
         if (pipeHit) {
           const burst = handlePipeHit(pipeHit);
           if (burst) break;
-        } else if (dirtyWaterBlocks > 0) {
-          // "20 blocks" is a distance: old tunnel and newly dug blocks both
-          // count as the player works the dirty water off.
-          dirtyWaterBlocks--;
-          if (dirtyWaterBlocks === 0) {
-            const pp = playerPixel();
-            addFloater('DIRTY WATER GONE', pp.x, pp.y - 38, '#b8d46a', 12, 0.85);
+        } else {
+          if (rockHit) hitRock(rockHit.x, rockHit.y);
+          if (dirtyWaterBlocks > 0) {
+            // "20 blocks" is a distance: old tunnel and newly dug blocks both
+            // count as the player works the dirty water off.
+            dirtyWaterBlocks--;
+            if (dirtyWaterBlocks === 0) {
+              const pp = playerPixel();
+              addFloater('DIRTY WATER GONE', pp.x, pp.y - 38, '#b8d46a', 12, 0.85);
+            }
           }
         }
       }
@@ -7039,6 +7139,8 @@
       player.moving = false;
       player.t = 0;
       player.digStep = false;
+      player.pipeHit = null;
+      player.rockHit = null;
     }
     const pp = playerPixel();
     pendingSafe = !isInDangerAt(pp.x, pp.y);
@@ -8052,6 +8154,7 @@
     let changed = false;
     if (currentLevel.tiles[y][x] === 'rock') {
       currentLevel.tiles[y][x] = 'dirt';
+      if (currentLevel.rockHp) currentLevel.rockHp[y][x] = 0;
       changed = true;
     }
     if (!currentLevel.dug[y][x]) {
@@ -8228,6 +8331,7 @@
 
   function clearCellForLaser(x, y) {
     if (!currentLevel || !isUnderground(x, y)) return;
+    if (currentLevel.rockHp && currentLevel.tiles[y][x] === 'rock') currentLevel.rockHp[y][x] = 0;
     const pipe = pipeAtCell(x, y);
     if (pipe) {
       pipe.broken = true;
@@ -8512,7 +8616,10 @@
     const wasDug = currentLevel.dug[ny][nx];
     if (!wasDug) {
       currentLevel.dug[ny][nx] = true;
-      if (currentLevel.tiles[ny][nx] === 'rock') currentLevel.tiles[ny][nx] = 'dirt';
+      if (currentLevel.tiles[ny][nx] === 'rock') {
+        currentLevel.tiles[ny][nx] = 'dirt';
+        if (currentLevel.rockHp) currentLevel.rockHp[ny][nx] = 0;
+      }
       invalidateTerrain(nx, ny);
     }
     cop.x = nx;
@@ -8625,7 +8732,10 @@
       if (!isUnderground(x, row)) break;
       if (currentLevel.tiles[row][x] === 'pipe') break;
       currentLevel.dug[row][x] = true;
-      if (currentLevel.tiles[row][x] === 'rock') currentLevel.tiles[row][x] = 'dirt';
+      if (currentLevel.tiles[row][x] === 'rock') {
+        currentLevel.tiles[row][x] = 'dirt';
+        if (currentLevel.rockHp) currentLevel.rockHp[row][x] = 0;
+      }
       currentLevel.items[row][x] = null;
       invalidateTerrain(x, row);
       cleared++;
@@ -10007,6 +10117,8 @@
       player.moving = false;
       player.t = 0;
       player.digStep = false;
+      player.pipeHit = null;
+      player.rockHit = null;
     }
     if (!currentLevel.dug[y][x]) {
       currentLevel.dug[y][x] = true;
@@ -10022,6 +10134,8 @@
     player.t = 0;
     player.moving = false;
     player.digStep = false;
+    player.pipeHit = null;
+    player.rockHit = null;
     snapCamera();
     refreshStanding();
     updateHUD();
@@ -10031,7 +10145,11 @@
   }
 
   function debugDig(x, y) {
-    if (!currentLevel || !isUnderground(x, y) || currentLevel.tiles[y][x] === 'rock') return false;
+    if (!currentLevel || !isUnderground(x, y)) return false;
+    if (currentLevel.tiles[y][x] === 'rock') {
+      hitRock(x, y);
+      return true;
+    }
     const pipe = pipeAtCell(x, y);
     if (pipe) {
       handlePipeHit(pipe);
@@ -10087,6 +10205,7 @@
             smgMagSize: SMG_MAG_SIZE,
             smgReloadBlocks: SMG_RELOAD_BLOCKS,
             pipeHitsToBreak: PIPE_HITS_TO_BREAK,
+            rockMiningTicks: ROCK_MINING_TICKS,
             dirtyWaterBlocks: DIRTY_WATER_BLOCKS,
             dirtyWaterSlowFactor: DIRTY_WATER_SLOW_FACTOR,
             cameraScanRadius: CAMERA_SCAN_RADIUS,
@@ -10155,6 +10274,7 @@
             moving: player.moving,
             facing: player.facing,
             pipeHit: !!player.pipeHit,
+            rockHit: player.rockHit ? { x: player.rockHit.x, y: player.rockHit.y } : null,
           } : null,
           targets: currentLevel ? currentLevel.targets.map((t) => ({ x: t.x, y: t.y, planted: t.planted })) : [],
           planted: plantedCount,
@@ -10504,6 +10624,9 @@
           y,
           dug: currentLevel.dug[y][x],
           rock: currentLevel.tiles[y][x] === 'rock',
+          rockHp: currentLevel.tiles[y][x] === 'rock' && currentLevel.rockHp
+            ? (currentLevel.rockHp[y][x] || 0)
+            : 0,
           pipe: pipe ? pipe.id : null,
           item: currentLevel.items[y][x],
         };
@@ -10529,7 +10652,9 @@
         const out = [];
         for (let y = GROUND_ROW; y < ROWS; y++) {
           for (let x = 0; x < currentLevel.cols; x++) {
-            if (currentLevel.tiles[y][x] === 'rock') out.push({ x, y });
+            if (currentLevel.tiles[y][x] === 'rock') {
+              out.push({ x, y, hp: currentLevel.rockHp ? (currentLevel.rockHp[y][x] || 0) : 0 });
+            }
           }
         }
         return out;
