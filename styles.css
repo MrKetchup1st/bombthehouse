@@ -456,6 +456,23 @@ canvas {
   grid-template-columns: minmax(0, 1fr);
 }
 
+#game.is-ending {
+  cursor: default;
+}
+
+.app.is-ending .hud,
+.app.is-ending .side,
+.app.is-ending .touch,
+.app.is-ending .ability-toggle,
+.app.is-ending .frame-chip,
+.app.is-ending .toast {
+  display: none !important;
+}
+
+.app.is-ending .stage {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* ---------- Fuse / safety chip ---------- */
 
 .frame-chip {

@@ -120,6 +120,39 @@
   const DIRTY_WATER_SLOW_FACTOR = 0.65;
   const POLICE_DELAY = 60;
   const POLICE_WAVE_INTERVAL = 45;
+  // Final-wave rules: level 12 goes all the way to wave 20 (the ship finale);
+  // every other house ends at wave 10 with the bomber.
+  const POLICE_FINAL_LEVEL = 12;
+  const POLICE_WAVE_LIMIT_DEFAULT = 10;
+  const POLICE_WAVE_LIMIT_FINAL = 20;
+  const PLANE_BOMB_DAMAGE = 50;
+  const PLANE_DROP_AT = 1.1;
+  const PLANE_IMPACT_AT = 2.25;
+  const PLANE_EVENT_TIME = 3.2;
+  // The ship hovers above the view and sweeps its giant laser at a speed that
+  // is deliberately a little slower than the player's open-tunnel walk.
+  const SHIP_MOVE1_AT = 1.5;
+  const SHIP_MOVE2_AT = 6.0;
+  const SHIP_MOVE3_AT = 11.5;
+  const SHIP_MOVE4_AT = 15.5;
+  const SHIP_LASER_SECONDS = 5;
+  const SHIP_LASER_DPS = 3;
+  const SHIP_LASER_SPEED = (TILE / WALK_TIME) * 0.82;
+  const SHIP_LASER_HALF_WIDTH = TILE * 0.8;
+  const WALKER_SIZE = 2;
+  const WALKER_MARK1_HP = 12;
+  const WALKER_MARK2_HP = 18;
+  const WALKER_MOVE_INTERVAL = 0.55;
+  const WALKER_MARK1_FIRE_INTERVAL = 0.95;
+  const WALKER_MARK2_FIRE_INTERVAL = 0.36;
+  const WALKER_FIRE_RANGE = 12;
+  const ENDING_EXPLOSION_TIME = 0.8;
+  const ENDING_BLACKOUT_TIME = 10;
+  const ENDING_JAIL_TIME = 2.2;
+  const ENDING_ZOOM_TIME = 6;
+  const ENDING_BLACKOUT2_TIME = 1.5;
+  const ENDING_THE_END_TIME = ENDING_EXPLOSION_TIME + ENDING_BLACKOUT_TIME
+    + ENDING_JAIL_TIME + ENDING_ZOOM_TIME + ENDING_BLACKOUT2_TIME;
   const CAMERA_POLICE_TIMER_RATE = 1.1;
   const POLICE_CAR_FIRST_WAVE = 2;
   const POLICE_CAR_STUN_TIME = 2;
@@ -329,6 +362,12 @@
     'Dig a hidden door out and press Space to enter the secret dungeon.',
     'Without the SMG, the dungeon shovel stuns every cop in a 15-degree, 1.5-block cone.',
     'Beat the mecha at the end of the dungeon to return to the house.',
+    'Wave 10 is the last wave except on level 12, which goes to wave 20.',
+    'Wave 10 brings a bomber with a map-wide 50-damage bomb.',
+    'At level 12 wave 20 the ship makes four moves, then self-destructs.',
+    'Mark II walkers are two blocks tall, mine two per step, and fire faster.',
+    "The ship's laser destroys blocks and deals 3 damage per second for 5 seconds.",
+    "The ship's laser tracks slightly slower than the player.",
   ];
 
   const ABILITIES = [
@@ -4833,12 +4872,708 @@
     ctx.restore();
   }
 
+  function drawShipFinale(f, t) {
+    const s = f.ship;
+    const bob = Math.sin(t * 2.1) * 2.2;
+    ctx.save();
+    ctx.translate(s.x, s.y + bob);
+    ctx.rotate(-0.14);
+
+    // Under-ship glow.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const halo = ctx.createRadialGradient(0, 22, 8, 0, 22, 190);
+    halo.addColorStop(0, 'rgba(88, 182, 255, 0.22)');
+    halo.addColorStop(0.45, 'rgba(45, 122, 214, 0.08)');
+    halo.addColorStop(1, 'rgba(20, 60, 120, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.ellipse(0, 22, 200, 100, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Angular hull from the supplied reference.
+    const hull = ctx.createLinearGradient(-160, -55, 160, 55);
+    hull.addColorStop(0, '#20262c');
+    hull.addColorStop(0.45, '#3a424a');
+    hull.addColorStop(0.72, '#252b32');
+    hull.addColorStop(1, '#11161b');
+    ctx.fillStyle = hull;
+    ctx.strokeStyle = '#070a0d';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-164, 12);
+    ctx.lineTo(-125, -24);
+    ctx.lineTo(-48, -38);
+    ctx.lineTo(50, -44);
+    ctx.lineTo(124, -26);
+    ctx.lineTo(160, -4);
+    ctx.lineTo(146, 20);
+    ctx.lineTo(68, 33);
+    ctx.lineTo(-34, 36);
+    ctx.lineTo(-112, 26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Forward blade and upper plates.
+    ctx.fillStyle = '#4b5359';
+    ctx.beginPath();
+    ctx.moveTo(-164, 12);
+    ctx.lineTo(-125, -24);
+    ctx.lineTo(-42, -38);
+    ctx.lineTo(-72, -10);
+    ctx.lineTo(-135, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(223, 233, 240, 0.14)';
+    ctx.beginPath();
+    ctx.moveTo(-116, -21);
+    ctx.lineTo(-48, -34);
+    ctx.lineTo(50, -40);
+    ctx.lineTo(28, -31);
+    ctx.lineTo(-55, -27);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lower armor and cannon pod.
+    ctx.fillStyle = '#171c21';
+    ctx.beginPath();
+    ctx.moveTo(-55, 25);
+    ctx.lineTo(64, 27);
+    ctx.lineTo(126, 11);
+    ctx.lineTo(102, 25);
+    ctx.lineTo(29, 38);
+    ctx.lineTo(-47, 31);
+    ctx.closePath();
+    ctx.fill();
+    fillRoundRect(ctx, -34, 19, 96, 16, 6, '#42494f');
+    ctx.strokeStyle = '#0a0f13';
+    ctx.lineWidth = 2.5;
+    roundRectPath(ctx, -34, 19, 96, 16, 6);
+    ctx.stroke();
+    ctx.fillStyle = '#7be5ff';
+    ctx.fillRect(46, 25, 9, 3.5);
+
+    // Side light strips and panels.
+    ctx.fillStyle = '#5f6870';
+    for (let i = 0; i < 4; i++) {
+      ctx.fillRect(-104 + i * 42, -5, 25, 7);
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 4; i++) {
+      const lx = -108 + i * 42;
+      ctx.fillStyle = 'rgba(88, 211, 255, 0.72)';
+      ctx.fillRect(lx, 3, 24, 5);
+      ctx.fillStyle = 'rgba(195, 246, 255, 0.7)';
+      ctx.fillRect(lx + 3, 4.5, 16, 1.5);
+    }
+    ctx.restore();
+    ctx.fillStyle = 'rgba(11, 16, 20, 0.5)';
+    ctx.fillRect(-70, -28, 115, 6);
+
+    // Antennae / spines on top.
+    ctx.strokeStyle = '#68737b';
+    ctx.lineWidth = 3;
+    for (const ax of [-46, -18, 12]) {
+      ctx.beginPath();
+      ctx.moveTo(ax, -35);
+      ctx.lineTo(ax - 8, -55);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#7e8a91';
+    ctx.beginPath();
+    ctx.arc(-54, -56, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tail engines.
+    for (const ey of [-12, 13]) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const engine = ctx.createRadialGradient(125, ey, 2, 125, ey, 45);
+      engine.addColorStop(0, 'rgba(123, 230, 255, 0.75)');
+      engine.addColorStop(0.45, 'rgba(51, 144, 230, 0.26)');
+      engine.addColorStop(1, 'rgba(20, 60, 120, 0)');
+      ctx.fillStyle = engine;
+      ctx.beginPath();
+      ctx.arc(125, ey, 45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      fillRoundRect(ctx, 114, ey - 8, 28, 16, 7, '#1a2228');
+      ctx.strokeStyle = '#070b0e';
+      ctx.lineWidth = 2;
+      roundRectPath(ctx, 114, ey - 8, 28, 16, 7);
+      ctx.stroke();
+      ctx.fillStyle = '#88e7ff';
+      ctx.beginPath();
+      ctx.arc(139, ey, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Belly beam emitter.
+    ctx.fillStyle = '#141b20';
+    ctx.beginPath();
+    ctx.ellipse(0, 35, 18, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(115, 231, 255, 0.85)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 34, 12, 4.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Hovering shadow on the world below (subtle, drawn separately).
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    ctx.beginPath();
+    ctx.ellipse(s.x, s.y + 90, 128, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawShipLaser(f, t) {
+    const x = f.ship.x;
+    const top = f.ship.y + 26;
+    const bottom = camY + VIEW_H + TILE;
+    const pulse = 0.88 + 0.12 * Math.sin(t * 21);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const outer = ctx.createLinearGradient(0, top, 0, bottom);
+    outer.addColorStop(0, 'rgba(90, 214, 255, 0.38)');
+    outer.addColorStop(0.35, 'rgba(60, 178, 255, 0.2)');
+    outer.addColorStop(1, 'rgba(35, 110, 255, 0.12)');
+    ctx.fillStyle = outer;
+    ctx.fillRect(x - 67 * pulse, top, 134 * pulse, bottom - top);
+    ctx.fillStyle = 'rgba(83, 209, 255, 0.34)';
+    ctx.fillRect(x - 37 * pulse, top, 74 * pulse, bottom - top);
+    ctx.fillStyle = 'rgba(173, 241, 255, 0.78)';
+    ctx.fillRect(x - 15 * pulse, top, 30 * pulse, bottom - top);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.fillRect(x - 4.5 * pulse, top, 9 * pulse, bottom - top);
+    const flare = ctx.createRadialGradient(x, top, 2, x, top, 92);
+    flare.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    flare.addColorStop(0.24, 'rgba(124, 231, 255, 0.58)');
+    flare.addColorStop(1, 'rgba(53, 155, 255, 0)');
+    ctx.fillStyle = flare;
+    ctx.beginPath();
+    ctx.arc(x, top, 92, 0, Math.PI * 2);
+    ctx.fill();
+    // Energy streaks racing down the beam.
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 7; i++) {
+      const yy = top + ((t * 480 + i * 113) % Math.max(1, bottom - top));
+      ctx.beginPath();
+      ctx.moveTo(x - 19 + (i % 3) * 14, yy);
+      ctx.lineTo(x - 17 + (i % 3) * 14, yy + 34);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawPlaneFinale(f, t) {
+    ctx.save();
+    ctx.translate(f.planeX, f.planeY);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(-10, 31, 95, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const hull = ctx.createLinearGradient(-100, -20, 100, 20);
+    hull.addColorStop(0, '#343b42');
+    hull.addColorStop(0.5, '#22282e');
+    hull.addColorStop(1, '#101418');
+    ctx.fillStyle = hull;
+    ctx.strokeStyle = '#06090c';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-108, 2);
+    ctx.lineTo(-70, -17);
+    ctx.lineTo(42, -23);
+    ctx.lineTo(106, -5);
+    ctx.lineTo(90, 15);
+    ctx.lineTo(5, 20);
+    ctx.lineTo(-69, 17);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Wings and tail.
+    ctx.fillStyle = '#293139';
+    ctx.beginPath();
+    ctx.moveTo(-20, -5);
+    ctx.lineTo(43, -32);
+    ctx.lineTo(65, -21);
+    ctx.lineTo(10, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-45, -14);
+    ctx.lineTo(-82, -38);
+    ctx.lineTo(-61, -28);
+    ctx.lineTo(-29, -19);
+    ctx.closePath();
+    ctx.fill();
+    // Cockpit and engines.
+    ctx.fillStyle = '#7ed9f3';
+    ctx.beginPath();
+    ctx.moveTo(58, -16);
+    ctx.lineTo(89, -8);
+    ctx.lineTo(76, 1);
+    ctx.lineTo(50, -5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#161d22';
+    fillRoundRect(ctx, -14, 1, 42, 8, 4, '#161d22');
+    ctx.fillStyle = '#5ba7c2';
+    ctx.beginPath();
+    ctx.arc(22, 5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    // Wing light.
+    ctx.fillStyle = 'rgba(255, 88, 74, 0.9)';
+    ctx.beginPath();
+    ctx.arc(58, -29, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (f.bomb) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const targetGlow = ctx.createRadialGradient(f.bomb.x, f.bomb.y, 2, f.bomb.x, f.bomb.y, 54);
+      targetGlow.addColorStop(0, 'rgba(255, 174, 86, 0.35)');
+      targetGlow.addColorStop(1, 'rgba(255, 100, 40, 0)');
+      ctx.fillStyle = targetGlow;
+      ctx.beginPath();
+      ctx.arc(f.bomb.x, f.bomb.y, 54, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(f.bomb.x, f.bomb.y);
+      ctx.rotate(0.25);
+      ctx.fillStyle = 'rgba(255, 185, 97, 0.35)';
+      ctx.fillRect(-2, -65, 4, 46);
+      ctx.fillStyle = '#13181d';
+      ctx.strokeStyle = '#070a0d';
+      ctx.lineWidth = 2;
+      fillRoundRect(ctx, -6, -16, 12, 31, 6, '#161d23');
+      ctx.stroke();
+      ctx.fillStyle = '#313d46';
+      ctx.beginPath();
+      ctx.moveTo(-6, -12);
+      ctx.lineTo(-13, -21);
+      ctx.lineTo(-6, -19);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(6, -12);
+      ctx.lineTo(13, -21);
+      ctx.lineTo(6, -19);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#f0b24d';
+      ctx.beginPath();
+      ctx.arc(0, 16, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawWaveFinale(t) {
+    if (!finalEvent || !currentLevel) return;
+    if (finalEvent.type === 'ship') {
+      if (finalEvent.laserActive) drawShipLaser(finalEvent, t);
+      drawShipFinale(finalEvent, t);
+    } else if (finalEvent.type === 'plane') {
+      drawPlaneFinale(finalEvent, t);
+    }
+  }
+
+  function drawJailScene(t) {
+    // Internal scene coordinates are 640x480; the caller scales it into the
+    // photograph frame.
+    ctx.fillStyle = '#1b262d';
+    ctx.fillRect(0, 0, 640, 480);
+    ctx.fillStyle = '#202d35';
+    ctx.fillRect(0, 0, 640, 310);
+    ctx.strokeStyle = 'rgba(9, 15, 19, 0.55)';
+    ctx.lineWidth = 3;
+    for (let y = 38; y < 300; y += 54) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(640, y);
+      ctx.stroke();
+    }
+    for (let y = 0; y < 3; y++) {
+      for (let x = -30; x < 700; x += 130) {
+        ctx.beginPath();
+        ctx.moveTo(x + (y % 2) * 65, 38 + y * 54);
+        ctx.lineTo(x + (y % 2) * 65, 92 + y * 54);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = '#0e171c';
+    ctx.fillRect(0, 302, 640, 178);
+    ctx.fillStyle = 'rgba(116, 148, 158, 0.14)';
+    for (let x = 0; x < 640; x += 80) ctx.fillRect(x, 302, 1.5, 178);
+
+    // Height chart on the wall.
+    ctx.strokeStyle = 'rgba(219, 234, 234, 0.24)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 7; i++) {
+      ctx.beginPath();
+      ctx.moveTo(30, 100 + i * 34);
+      ctx.lineTo(78, 100 + i * 34);
+      ctx.stroke();
+    }
+
+    // Prisoner.
+    const crowd = 0.5 + 0.5 * Math.sin(t * 1.4);
+    ctx.save();
+    ctx.translate(330, 0);
+    // Shadow.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(0, 430, 96, 17, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Jumpsuit legs and body.
+    fillRoundRect(ctx, -56, 315, 46, 116, 14, '#d36b27');
+    fillRoundRect(ctx, 10, 315, 46, 116, 14, '#d36b27');
+    ctx.strokeStyle = '#643012';
+    ctx.lineWidth = 3;
+    roundRectPath(ctx, -56, 315, 46, 116, 14);
+    ctx.stroke();
+    roundRectPath(ctx, 10, 315, 46, 116, 14);
+    ctx.stroke();
+    ctx.fillStyle = '#3d3c3c';
+    fillRoundRect(ctx, -61, 421, 52, 17, 6, '#3d3c3c');
+    fillRoundRect(ctx, 11, 421, 52, 17, 6, '#3d3c3c');
+    const suits = ctx.createLinearGradient(-78, 208, 80, 365);
+    suits.addColorStop(0, '#ef8a38');
+    suits.addColorStop(1, '#b54e1d');
+    fillRoundRect(ctx, -75, 206, 150, 132, 20, suits);
+    ctx.strokeStyle = '#643012';
+    ctx.lineWidth = 4;
+    roundRectPath(ctx, -75, 206, 150, 132, 20);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 234, 188, 0.65)';
+    ctx.fillRect(-64, 236, 128, 4);
+    ctx.fillRect(-9, 214, 18, 118);
+    // Arms.
+    ctx.strokeStyle = '#c66024';
+    ctx.lineWidth = 27;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-70, 230);
+    ctx.lineTo(-88, 318);
+    ctx.lineTo(-26, 330);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(70, 230);
+    ctx.lineTo(88, 318);
+    ctx.lineTo(26, 330);
+    ctx.stroke();
+    ctx.fillStyle = '#e2b08b';
+    ctx.beginPath();
+    ctx.arc(-23, 332, 13, 0, Math.PI * 2);
+    ctx.arc(23, 332, 13, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Head.
+    ctx.fillStyle = '#e7b28b';
+    ctx.strokeStyle = '#3a2117';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 170, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2a1a13';
+    ctx.beginPath();
+    ctx.arc(-15, 165, 3.5, 0, Math.PI * 2);
+    ctx.arc(15, 165, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Bruise and worried mouth.
+    ctx.fillStyle = 'rgba(73, 112, 128, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(22, 182, 13, 8, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#4a2a1b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 193, 9, Math.PI * 1.12, Math.PI * 1.88);
+    ctx.stroke();
+    // Hair.
+    ctx.fillStyle = '#2b1b13';
+    ctx.beginPath();
+    ctx.arc(0, 157, 43, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.fill();
+    // Booking placard.
+    fillRoundRect(ctx, -82, 286, 164, 58, 6, '#f0e9d9');
+    ctx.strokeStyle = '#4e4032';
+    ctx.lineWidth = 4;
+    roundRectPath(ctx, -82, 286, 164, 58, 6);
+    ctx.stroke();
+    ctx.fillStyle = '#221a14';
+    ctx.font = `900 25px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('CRIMINAL', 0, 305);
+    ctx.font = `800 17px ${FONT_MONO}`;
+    ctx.fillText('No. 12', 0, 330);
+    ctx.restore();
+
+    // Cell bars in front.
+    ctx.save();
+    ctx.strokeStyle = '#090e12';
+    ctx.lineWidth = 16;
+    for (const x of [75, 186, 297, 408, 519, 630]) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 480);
+      ctx.stroke();
+    }
+    for (const y of [40, 466]) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(640, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(163, 190, 196, 0.28)';
+    ctx.lineWidth = 2.5;
+    for (const x of [75, 186, 297, 408, 519, 630]) {
+      ctx.beginPath();
+      ctx.moveTo(x - 2, 0);
+      ctx.lineTo(x - 2, 480);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Camera grain and dark corners.
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.03 + crowd * 0.015})`;
+    ctx.fillRect(0, 0, 640, 480);
+  }
+
+  function drawJailPhotoRect(x, y, w, h, t) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.fillRect(x + 7, y + 10, w + 12, h + 12);
+    ctx.fillStyle = '#f7f1e3';
+    ctx.fillRect(x - 10, y - 10, w + 20, h + 20);
+    ctx.fillStyle = '#11181c';
+    ctx.fillRect(x, y, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.translate(x, y);
+    ctx.scale(w / 640, h / 480);
+    drawJailScene(t);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawNewsLines(x, y, w, count, gap) {
+    ctx.fillStyle = 'rgba(39, 33, 26, 0.5)';
+    for (let i = 0; i < count; i++) {
+      const lw = w * (0.72 + 0.22 * Math.sin(i * 2.7 + x * 0.01));
+      ctx.fillRect(x, y + i * gap, lw, 3);
+    }
+  }
+
+  function drawNewspaper(alpha) {
+    if (alpha <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.fillRect(72, 34, 832, 672);
+    ctx.fillStyle = '#efe5cf';
+    ctx.fillRect(64, 26, 832, 672);
+    ctx.strokeStyle = 'rgba(42, 35, 26, 0.65)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(64, 26, 832, 672);
+
+    ctx.fillStyle = '#231c15';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = '900 24px Georgia, "Times New Roman", serif';
+    ctx.fillText('THE DAILY DIG', 480, 68);
+    ctx.fillStyle = 'rgba(35, 28, 21, 0.75)';
+    ctx.font = '700 10px Georgia, "Times New Roman", serif';
+    ctx.fillText('SPECIAL EDITION  ·  LATE NIGHT BULLETIN', 480, 86);
+    ctx.strokeStyle = 'rgba(35, 28, 21, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(88, 96);
+    ctx.lineTo(872, 96);
+    ctx.stroke();
+
+    // Headline fitted across the front page.
+    let size = 48;
+    ctx.font = `900 ${size}px Georgia, "Times New Roman", serif`;
+    while (ctx.measureText('BIGGEST CRIMINAL CAUGHT').width > 760 && size > 28) {
+      size -= 1;
+      ctx.font = `900 ${size}px Georgia, "Times New Roman", serif`;
+    }
+    ctx.fillStyle = '#14100d';
+    ctx.fillText('BIGGEST CRIMINAL CAUGHT', 480, 146);
+
+    ctx.strokeStyle = 'rgba(35, 28, 21, 0.8)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(88, 160);
+    ctx.lineTo(872, 160);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(35, 28, 21, 0.62)';
+    ctx.font = '600 11px Georgia, "Times New Roman", serif';
+    ctx.fillText('Demolition worker caught after midnight standoff with the law', 480, 176);
+    ctx.strokeStyle = 'rgba(35, 28, 21, 0.3)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(88, 184);
+    ctx.lineTo(872, 184);
+    ctx.stroke();
+
+    // Right column.
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#1c1611';
+    ctx.font = '700 19px Georgia, "Times New Roman", serif';
+    ctx.fillText('A quiet neighborhood,', 500, 220);
+    ctx.fillText('a very loud ending', 500, 243);
+    drawNewsLines(500, 260, 330, 7, 16);
+    drawNewsLines(500, 392, 330, 9, 15);
+    drawNewsLines(100, 500, 360, 5, 16);
+
+    ctx.fillStyle = 'rgba(35, 28, 21, 0.74)';
+    ctx.font = 'italic 600 11px Georgia, "Times New Roman", serif';
+    ctx.fillText('Above: the suspect after the secret dungeon standoff.', 100, 487);
+    ctx.textAlign = 'center';
+    ctx.font = 'italic 600 10px Georgia, "Times New Roman", serif';
+    ctx.fillText('THE DAILY DIG  ·  LATE EDITION', 480, 672);
+    ctx.restore();
+  }
+
+  function drawNewspaperZoom(p, t) {
+    const smooth = p * p * (3 - 2 * p);
+    const start = { x: 40, y: 14, w: 880, h: 660 };
+    const final = { x: 100, y: 196, w: 350, h: 262.5 };
+    const rect = {
+      x: start.x + (final.x - start.x) * smooth,
+      y: start.y + (final.y - start.y) * smooth,
+      w: start.w + (final.w - start.w) * smooth,
+      h: start.h + (final.h - start.h) * smooth,
+    };
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    drawNewspaper(Math.min(1, smooth * 2.1));
+    drawJailPhotoRect(rect.x, rect.y, rect.w, rect.h, t);
+  }
+
+  function drawEndingExplosion(time) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    const p = clamp(time / ENDING_EXPLOSION_TIME, 0, 1);
+    const alpha = 1 - p;
+    const cx = 480;
+    const cy = 320;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(cx, cy, 10, cx, cy, 150 + p * 600);
+    glow.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+    glow.addColorStop(0.18, `rgba(181, 241, 255, ${alpha * 0.95})`);
+    glow.addColorStop(0.45, `rgba(255, 176, 71, ${alpha * 0.6})`);
+    glow.addColorStop(1, 'rgba(255, 86, 34, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    ctx.strokeStyle = `rgba(255, 246, 211, ${alpha * 0.7})`;
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 16; i++) {
+      const a = i * (Math.PI * 2 / 16) + p * 0.6;
+      const len = 120 + p * 300 + (i % 3) * 40;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 35, cy + Math.sin(a) * 35);
+      ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawTheEnd(t) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffe3b3';
+    ctx.font = '900 92px Georgia, "Times New Roman", serif';
+    ctx.fillText('THE END', 480, 330);
+    ctx.strokeStyle = 'rgba(255, 170, 83, 0.7)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(370, 398);
+    ctx.lineTo(590, 398);
+    ctx.stroke();
+    if (t > 1.2) {
+      ctx.globalAlpha = clamp((t - 1.2) / 0.8, 0, 1) * 0.75;
+      ctx.fillStyle = '#e8c79c';
+      ctx.font = `700 13px ${FONT_MONO}`;
+      ctx.fillText('PRESS ENTER OR TAP TO RETURN TO THE MENU', 480, 448);
+    }
+    ctx.restore();
+  }
+
+  function drawEnding(t) {
+    if (!ctx || !ending) return;
+    ctx.save();
+    ctx.clearRect(0, 0, SCREEN_W, SCREEN_H);
+    const time = ending.time;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+    if (time < ENDING_EXPLOSION_TIME) {
+      drawEndingExplosion(time);
+      ctx.restore();
+      return;
+    }
+    const blackoutEnd = ENDING_EXPLOSION_TIME + ENDING_BLACKOUT_TIME;
+    if (time < blackoutEnd) {
+      ctx.restore();
+      return;
+    }
+    const jailStart = blackoutEnd;
+    const jailEnd = jailStart + ENDING_JAIL_TIME;
+    if (time < jailEnd) {
+      const rect = { x: 40, y: 14, w: 880, h: 660 };
+      drawJailPhotoRect(rect.x, rect.y, rect.w, rect.h, t);
+      const flash = clamp(1 - (time - jailStart) / 0.28, 0, 1);
+      if (flash > 0) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${flash})`;
+        ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
+      }
+      ctx.restore();
+      return;
+    }
+    const zoomEnd = jailEnd + ENDING_ZOOM_TIME;
+    if (time < zoomEnd) {
+      drawNewspaperZoom((time - jailEnd) / ENDING_ZOOM_TIME, t);
+      ctx.restore();
+      return;
+    }
+    if (time < ENDING_THE_END_TIME) {
+      ctx.restore();
+      return;
+    }
+    drawTheEnd(time - ENDING_THE_END_TIME);
+    ctx.restore();
+  }
+
   // -------------------------------------------------------------------------
   // Main draw
   // -------------------------------------------------------------------------
 
   function draw(t) {
     if (!ctx) return;
+    if (state === 'ending' && ending) {
+      drawEnding(t);
+      return;
+    }
     if (dungeon && (state === 'dungeon' || state === 'dungeonclear' || state === 'dungeongameover'
       || (state === 'paused' && pausedFrom === 'dungeon'))) {
       drawDungeon(t);
@@ -4869,10 +5604,12 @@
     drawDoors(t);
     drawDigger(t);
     drawPolice(t);
+    drawMechaUnits(t);
     drawPlayerShots();
     drawBombs(t);
     drawParticles();
     drawFloaters();
+    drawWaveFinale(t);
 
     ctx.restore();
 
@@ -5073,12 +5810,18 @@
   let policeArrived = false;
   let policeWave = 0;
   let policeWaveTimer = 0;
+  let policeFinalWaveActive = false;
   let policeStunTimer = 0;
   let policeUnits = [];
   let policeCars = [];
   let nextCopId = 0;
   let nextCarId = 0;
   let heli = null;
+  let extraHelis = [];
+  let mechaUnits = [];
+  let nextMechaId = 0;
+  let finalEvent = null;
+  let ending = null;
   let policeShots = [];
   let policeHurtFxCooldown = 0;
   let fuseSafe = false;
@@ -5406,12 +6149,19 @@
     policeArrived = false;
     policeWave = 0;
     policeWaveTimer = 0;
+    policeFinalWaveActive = false;
     policeStunTimer = 0;
     policeUnits = [];
     policeCars = [];
     nextCopId = 0;
     nextCarId = 0;
     heli = null;
+    extraHelis = [];
+    mechaUnits = [];
+    nextMechaId = 0;
+    finalEvent = null;
+    ending = null;
+    setEndingUi(false);
     policeShots = [];
     playerShots = [];
     smgCooldown = 0;
@@ -5733,16 +6483,21 @@
   function openGameOverOverlay(reason) {
     const blast = reason === 'blast';
     const police = reason === 'police';
+    const plane = reason === 'plane';
     const lead = blast
       ? 'The house came down, but you were still in the blast zone with no health left. The neighborhood is quieter. Your crew is not.'
-      : police
-        ? 'The police caught up with you before the house came down. You are out of health, and the crew is packing up.'
-        : 'You are out of health, and the crew is packing up.';
-    const titleHtml = blast
-      ? 'Boom.<span class="title-line">Game over.</span>'
-      : police
-        ? 'Busted.<span class="title-line">Game over.</span>'
-        : 'Game over.';
+      : plane
+        ? 'The final wave bomber found you. The bomb covered the whole map for 50 damage, so there was nowhere left to dig.'
+        : police
+          ? 'The police caught up with you before the house came down. You are out of health, and the crew is packing up.'
+          : 'You are out of health, and the crew is packing up.';
+    const titleHtml = plane
+      ? 'Bombed.<span class="title-line">Game over.</span>'
+      : blast
+        ? 'Boom.<span class="title-line">Game over.</span>'
+        : police
+          ? 'Busted.<span class="title-line">Game over.</span>'
+          : 'Game over.';
     const html = `
       <p class="overlay-kicker overlay-kicker--danger">Out of health</p>
       <h2 class="overlay-title overlay-title--sm" id="overlayTitle">${titleHtml}</h2>
@@ -6425,6 +7180,20 @@
   function onKeyDown(event) {
     const active = state === 'playing' || state === 'fuse' || state === 'dungeon';
 
+    if (state === 'ending') {
+      if (event.code === 'KeyM' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        returnToMainMenu();
+        return;
+      }
+      if ((event.code === 'Enter' || event.code === 'Space')
+        && ending && ending.time >= ENDING_THE_END_TIME + 1.2) {
+        event.preventDefault();
+        returnToMainMenu();
+      }
+      return;
+    }
+
     if (event.code === 'KeyM' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       if (!event.repeat) returnToMainMenu();
@@ -6595,6 +7364,11 @@
   }
 
   function onSmgPointerDown(event) {
+    if (state === 'ending' && ending && ending.time >= ENDING_THE_END_TIME + 1.2) {
+      event.preventDefault();
+      returnToMainMenu();
+      return;
+    }
     if (state === 'dungeon') {
       if (event.button !== 0 || !dungeon || dungeon.pointerId !== null) return;
       const aim = pointerToGameScreen(event);
@@ -6752,25 +7526,30 @@
   function findSmgHit(originX, originY, targetX, targetY) {
     const ray = smgRaycast(originX, originY, targetX, targetY);
     let best = null;
-    for (const cop of policeUnits) {
-      if (cop.hp <= 0) continue;
-      const cx = cellPX(cop.x);
-      const cy = cellPX(cop.y) - 4;
+    const consider = (kind, target, cx, cy, radius) => {
       const rx = cx - originX;
       const ry = cy - originY;
       const along = rx * ray.dirX + ry * ray.dirY;
-      if (along < 0 || along > ray.endDist) continue;
+      if (along < 0 || along > ray.endDist) return;
       const px = rx - ray.dirX * along;
       const py = ry - ray.dirY * along;
-      const dist2 = px * px + py * py;
-      if (dist2 > SMG_HIT_RADIUS * SMG_HIT_RADIUS) continue;
-      if (!best || along < best.t) best = { cop, t: along };
+      if (px * px + py * py > radius * radius) return;
+      if (!best || along < best.t) best = { kind, target, t: along, x: cx, y: cy };
+    };
+    for (const cop of policeUnits) {
+      if (cop.hp <= 0) continue;
+      consider('cop', cop, cellPX(cop.x), cellPX(cop.y) - 4, SMG_HIT_RADIUS);
+    }
+    for (const mech of mechaUnits) {
+      if (!mech.alive) continue;
+      consider('mecha', mech, cellPX(mech.x + 1), cellPX(mech.y + 1), SMG_HIT_RADIUS + TILE);
     }
     return {
-      cop: best ? best.cop : null,
+      cop: best && best.kind === 'cop' ? best.target : null,
+      mecha: best && best.kind === 'mecha' ? best.target : null,
       t: best ? best.t : ray.endDist,
-      endX: best ? cellPX(best.cop.x) : originX + ray.dirX * ray.endDist,
-      endY: best ? cellPX(best.cop.y) - 4 : originY + ray.dirY * ray.endDist,
+      endX: best ? best.x : originX + ray.dirX * ray.endDist,
+      endY: best ? best.y : originY + ray.dirY * ray.endDist,
       blocked: ray.blocked,
       endDist: ray.endDist,
     };
@@ -6857,6 +7636,7 @@
     smgAmmo = Math.max(0, smgAmmo - 1);
     sfx.smg();
     if (hit.cop) damageCop(hit.cop);
+    else if (hit.mecha) damageMechaUnit(hit.mecha);
     if (smgAmmo === 0) {
       showToast('SMG empty — press 1 to unequip, then mine blocks to reload it.', 2100);
     }
@@ -7046,7 +7826,11 @@
     dom.policeBanner.hidden = !active;
     if (!active) return;
     let text;
-    if (policeArrived) {
+    if (policeFinalWaveActive) {
+      if (finalEvent && finalEvent.type === 'ship') text = 'Final wave — the ship is here';
+      else if (finalEvent && finalEvent.type === 'plane') text = 'Final wave — bomber inbound';
+      else text = 'Final wave';
+    } else if (policeArrived) {
       const seconds = Math.max(0, Math.ceil(policeWaveTimer));
       text = `Police ${policeUnits.length} — next wave ${Math.floor(seconds / 60)}:${pad2(seconds % 60)}`;
     } else {
@@ -7083,11 +7867,19 @@
     return cop;
   }
 
+  function policeWaveLimit() {
+    return currentLevel && currentLevel.number === POLICE_FINAL_LEVEL
+      ? POLICE_WAVE_LIMIT_FINAL
+      : POLICE_WAVE_LIMIT_DEFAULT;
+  }
+
   function arrivePolice() {
     policeArrived = true;
     policeTimer = 0;
     policeWave = 1;
     policeWaveTimer = POLICE_WAVE_INTERVAL;
+    policeFinalWaveActive = false;
+    finalEvent = null;
     nextCopId = 0;
     const first = clamp(player.cx - 9, 0, mapCols() - 1);
     let second = clamp(player.cx - 13, 0, mapCols() - 1);
@@ -7254,9 +8046,425 @@
     car.summoned++;
   }
 
+  function walkerMineCell(x, y) {
+    if (!currentLevel || !isUnderground(x, y)) return false;
+    if (currentLevel.tiles[y][x] === 'pipe' || pipeAtCell(x, y)) return false;
+    let changed = false;
+    if (currentLevel.tiles[y][x] === 'rock') {
+      currentLevel.tiles[y][x] = 'dirt';
+      changed = true;
+    }
+    if (!currentLevel.dug[y][x]) {
+      currentLevel.dug[y][x] = true;
+      dugCount++;
+      changed = true;
+    }
+    if (changed) invalidateTerrain(x, y);
+    return changed;
+  }
+
+  function spawnWalkerMecha(mark = 1, col = null, row = GROUND_ROW) {
+    if (!currentLevel || !player) return null;
+    let x = Number.isFinite(col) ? Math.round(col) : player.cx - 14;
+    x = clamp(x, 0, Math.max(0, mapCols() - WALKER_SIZE));
+    const y = clamp(Number.isFinite(Number(row)) ? Math.round(Number(row)) : GROUND_ROW, GROUND_ROW, ROWS - WALKER_SIZE);
+    const hp = mark >= 2 ? WALKER_MARK2_HP : WALKER_MARK1_HP;
+    const mech = {
+      id: nextMechaId++,
+      mark: mark >= 2 ? 2 : 1,
+      x,
+      y,
+      size: WALKER_SIZE,
+      hp,
+      maxHp: hp,
+      moveTimer: 0.45,
+      fireTimer: 0.7,
+      muzzleFlash: 0,
+      mined: 0,
+      alive: true,
+    };
+    // The walker arrives in a two-block-high breach so its first visible step
+    // is already legal.
+    for (let dy = 0; dy < WALKER_SIZE; dy++) {
+      for (let dx = 0; dx < WALKER_SIZE; dx++) walkerMineCell(x + dx, y + dy);
+    }
+    mechaUnits.push(mech);
+    return mech;
+  }
+
+  function walkerHasSight(mech) {
+    if (!mech || !player || !currentLevel) return false;
+    const pp = playerPixel();
+    const targetX = pp.x;
+    const targetY = pp.y - 4;
+    const originX = (mech.x + 1) * TILE;
+    const originY = (mech.y + 1) * TILE;
+    const distance = Math.hypot(targetX - originX, targetY - originY);
+    if (distance < 1) return true;
+    const steps = Math.max(1, Math.ceil(distance / 2));
+    const dx = (targetX - originX) / steps;
+    const dy = (targetY - originY) / steps;
+    const cols = mapCols();
+    for (let i = 1; i <= steps; i++) {
+      const x = Math.floor((originX + dx * i) / TILE);
+      const y = Math.floor((originY + dy * i) / TILE);
+      if (y < 0 || y >= ROWS || x < 0 || x >= cols) continue;
+      if (y >= GROUND_ROW && !currentLevel.dug[y][x]) return false;
+    }
+    return true;
+  }
+
+  function walkerStep(mech, dirX, dirY) {
+    if (!currentLevel || !player) return false;
+    const nx = mech.x + dirX;
+    const ny = mech.y + dirY;
+    if (nx < 0 || nx + 1 >= mapCols() || ny < GROUND_ROW || ny + 1 >= ROWS) return false;
+    const leading = dirX !== 0
+      ? [[nx, ny], [nx, ny + 1]]
+      : [[nx, ny], [nx + 1, ny]];
+    for (const [x, y] of leading) {
+      if (!isUnderground(x, y)) return false;
+      if (pipeAtCell(x, y)) return false;
+      if (player.cx === x && player.cy === y) return false;
+    }
+    let mined = 0;
+    for (const [x, y] of leading) {
+      if (walkerMineCell(x, y)) mined++;
+    }
+    mech.x = nx;
+    mech.y = ny;
+    mech.mined += mined;
+    return true;
+  }
+
+  function updateMechaUnits(dt) {
+    if (!currentLevel || !player || !mechaUnits.length) return;
+    for (const mech of mechaUnits) {
+      if (!mech.alive) continue;
+      mech.muzzleFlash = Math.max(0, mech.muzzleFlash - dt);
+      mech.moveTimer -= dt;
+      const playerInFootprint = player.cx >= mech.x && player.cx < mech.x + mech.size
+        && player.cy >= mech.y && player.cy < mech.y + mech.size;
+      if (mech.moveTimer <= 0 && !playerInFootprint) {
+        mech.moveTimer = WALKER_MOVE_INTERVAL;
+        const centerX = mech.x + 1;
+        const centerY = mech.y + 1;
+        const dx = player.cx - centerX;
+        const dy = player.cy - centerY;
+        const horizontal = Math.abs(dx) >= Math.abs(dy);
+        const candidates = horizontal
+          ? [[Math.sign(dx), 0], [0, Math.sign(dy)]]
+          : [[0, Math.sign(dy)], [Math.sign(dx), 0]];
+        for (const [dirX, dirY] of candidates) {
+          if (!dirX && !dirY) continue;
+          if (walkerStep(mech, dirX, dirY)) break;
+        }
+      }
+      mech.fireTimer -= dt;
+      if (mech.fireTimer <= 0) {
+        const dx = player.cx - (mech.x + 1);
+        const dy = player.cy - (mech.y + 1);
+        const dist = Math.hypot(dx, dy);
+        if (dist <= WALKER_FIRE_RANGE && walkerHasSight(mech)) {
+          const shotX = cellPX(mech.x + 1);
+          const shotY = cellPX(mech.y + 1) - 8;
+          firePoliceShot(shotX, shotY);
+          mech.muzzleFlash = 0.12;
+          mech.fireTimer = mech.mark >= 2 ? WALKER_MARK2_FIRE_INTERVAL : WALKER_MARK1_FIRE_INTERVAL;
+        } else {
+          mech.fireTimer = 0.14;
+        }
+      }
+    }
+  }
+
+  function damageMechaUnit(mech) {
+    if (!mech || !mech.alive) return;
+    mech.hp = Math.max(0, mech.hp - SMG_DAMAGE);
+    const px = cellPX(mech.x + 1);
+    const py = cellPX(mech.y) + 18;
+    if (mech.hp > 0) {
+      sparkBurst(px, py, '#b5f0ff', 4);
+      return;
+    }
+    mech.alive = false;
+    mechaUnits = mechaUnits.filter((unit) => unit !== mech);
+    addFloater(mech.mark >= 2 ? 'MARK II DOWN' : 'MARK I DOWN', px, py - 48, '#ffd166', 14, 1.1);
+    sparkBurst(px, py, '#9feaff', 14);
+  }
+
+  function startPlaneFinale() {
+    finalEvent = {
+      type: 'plane',
+      time: 0,
+      planeX: camX - 180,
+      planeY: camY + 55,
+      bomb: null,
+      impact: false,
+      done: false,
+    };
+    showToast('Final wave 10 — bomber inbound!', 3000);
+    sfx.police();
+  }
+
+  function startShipFinale() {
+    const pp = playerPixel();
+    finalEvent = {
+      type: 'ship',
+      time: 0,
+      moveIndex: 0,
+      ship: { x: pp.x, y: camY + 80 },
+      laserActive: false,
+      laserTimer: 0,
+      laserColumns: new Set(),
+      laserDamageCarry: 0,
+      mechaSpawned: false,
+      heliSpawned: false,
+      selfDestructed: false,
+    };
+    showToast('Final wave 20 — the ship appears!', 3400);
+    sfx.police();
+  }
+
+  function clearCellForLaser(x, y) {
+    if (!currentLevel || !isUnderground(x, y)) return;
+    const pipe = pipeAtCell(x, y);
+    if (pipe) {
+      pipe.broken = true;
+      pipe.hp = 0;
+      for (let py = pipe.y; py < pipe.y + pipe.size; py++) {
+        for (let px = pipe.x; px < pipe.x + pipe.size; px++) {
+          currentLevel.tiles[py][px] = 'dirt';
+          currentLevel.dug[py][px] = true;
+          currentLevel.items[py][px] = null;
+          invalidateTerrain(px, py);
+        }
+      }
+    }
+    const sensor = sensorAtCell(x, y);
+    if (sensor) {
+      sensor.destroyed = true;
+      sensor.suspicion = 0;
+    }
+    currentLevel.tiles[y][x] = 'dirt';
+    currentLevel.items[y][x] = null;
+    if (!currentLevel.dug[y][x]) {
+      currentLevel.dug[y][x] = true;
+      dugCount++;
+    }
+    invalidateTerrain(x, y);
+  }
+
+  function laserCarveBeam(f) {
+    if (!currentLevel || !f || !f.ship) return;
+    const beamX = f.ship.x;
+    const minCol = clamp(Math.floor((beamX - SHIP_LASER_HALF_WIDTH) / TILE), 0, mapCols() - 1);
+    const maxCol = clamp(Math.floor((beamX + SHIP_LASER_HALF_WIDTH) / TILE), 0, mapCols() - 1);
+    for (let col = minCol; col <= maxCol; col++) {
+      if (f.laserColumns.has(col)) continue;
+      f.laserColumns.add(col);
+      for (let row = GROUND_ROW; row < ROWS; row++) clearCellForLaser(col, row);
+    }
+  }
+
+  function updatePlaneFinale(f) {
+    if (!currentLevel || !player) return;
+    const progress = clamp(f.time / 2.6, 0, 1);
+    f.planeX = camX - 180 + progress * (VIEW_W + 360);
+    f.planeY = camY + 55;
+    if (f.time >= PLANE_DROP_AT && !f.bomb) {
+      const pp = playerPixel();
+      f.bomb = {
+        x: f.planeX,
+        startX: f.planeX,
+        targetX: pp.x,
+        startY: f.planeY + 18,
+        targetY: pp.y - 6,
+        y: f.planeY + 18,
+      };
+    }
+    if (f.bomb) {
+      const p = clamp((f.time - PLANE_DROP_AT) / (PLANE_IMPACT_AT - PLANE_DROP_AT), 0, 1);
+      f.bomb.x = f.bomb.startX + (f.bomb.targetX - f.bomb.startX) * p;
+      f.bomb.y = f.bomb.startY + (f.bomb.targetY - f.bomb.startY) * p;
+    }
+    if (!f.impact && f.time >= PLANE_IMPACT_AT) {
+      f.impact = true;
+      planeBombDamage();
+      if (state !== 'playing' && state !== 'fuse') return;
+    }
+    if (f.time >= PLANE_EVENT_TIME) f.done = true;
+  }
+
+  function planeBombDamage() {
+    if (!currentLevel || !player) return;
+    const pp = playerPixel();
+    for (let i = 0; i < 7; i++) {
+      spawnExplosion(camX + ((i + 0.5) / 7) * VIEW_W, camY + VIEW_H * 0.72, i);
+    }
+    spawnExplosion(pp.x, pp.y - 4, 7);
+    flash = Math.max(flash, 1);
+    if (!reduceMotion) shake = Math.max(shake, 16);
+    sfx.carExplosion();
+    health = Math.max(0, health - PLANE_BOMB_DAMAGE);
+    updateHUD();
+    updateSidePanel();
+    if (health > 0) {
+      showToast(`Bomber hit — ${PLANE_BOMB_DAMAGE} damage across the whole map!`, 2600);
+      return;
+    }
+    state = 'gameover';
+    clearInputs();
+    dom.fuseBanner.hidden = true;
+    dom.fuseBanner.classList.remove('is-safe');
+    commitBest();
+    updateHUD();
+    updateSidePanel();
+    refreshStanding();
+    syncTouchControls();
+    sfx.fail();
+    openGameOverOverlay('plane');
+  }
+
+  function triggerShipSelfDestruct() {
+    if (!finalEvent || finalEvent.type !== 'ship' || finalEvent.selfDestructed) return;
+    finalEvent.selfDestructed = true;
+    finalEvent.laserActive = false;
+    beginEnding(finalEvent);
+  }
+
+  function updateFinalEvent(dt) {
+    const f = finalEvent;
+    if (!f || !currentLevel || !player) return;
+    f.time += dt;
+    if (f.type === 'plane') {
+      updatePlaneFinale(f);
+      return;
+    }
+    if (f.type !== 'ship') return;
+
+    const pp = playerPixel();
+    const step = SHIP_LASER_SPEED * dt;
+    if (pp.x > f.ship.x) f.ship.x = Math.min(pp.x, f.ship.x + step);
+    else if (pp.x < f.ship.x) f.ship.x = Math.max(pp.x, f.ship.x - step);
+    f.ship.y = camY + 80;
+
+    if (f.moveIndex < 1 && f.time >= SHIP_MOVE1_AT) {
+      f.moveIndex = 1;
+      f.mechaSpawned = true;
+      const sideCandidates = [player.cx - 14, player.cx + 14, player.cx - 20, player.cx + 20];
+      const spawnRow = clamp(player.cy - 1, GROUND_ROW, ROWS - WALKER_SIZE);
+      let spawnCol = null;
+      for (const raw of sideCandidates) {
+        const candidate = clamp(Math.round(raw), 0, Math.max(0, mapCols() - WALKER_SIZE));
+        const overlapsPlayer = player.cx >= candidate && player.cx < candidate + WALKER_SIZE
+          && player.cy >= spawnRow && player.cy < spawnRow + WALKER_SIZE;
+        if (!overlapsPlayer) { spawnCol = candidate; break; }
+      }
+      spawnWalkerMecha(
+        2,
+        spawnCol === null ? player.cx + 14 : spawnCol,
+        spawnRow
+      );
+      showToast('Ship move 1 — Mark II walker deployed!', 2300);
+    }
+    if (f.moveIndex < 2 && f.time >= SHIP_MOVE2_AT) {
+      f.moveIndex = 2;
+      f.laserActive = true;
+      f.laserTimer = SHIP_LASER_SECONDS;
+      f.laserColumns = new Set();
+      f.laserDamageCarry = 0;
+      showToast('Ship move 2 — giant laser online!', 2300);
+    }
+    if (f.moveIndex < 3 && f.time >= SHIP_MOVE3_AT) {
+      f.moveIndex = 3;
+      f.heliSpawned = true;
+      spawnExtraHeli();
+      showToast('Ship move 3 — a second police helicopter answers!', 2400);
+    }
+    if (f.moveIndex < 4 && f.time >= SHIP_MOVE4_AT) {
+      f.moveIndex = 4;
+      triggerShipSelfDestruct();
+      return;
+    }
+
+    if (f.laserActive) {
+      f.laserTimer -= dt;
+      laserCarveBeam(f);
+      if (Math.abs(pp.x - f.ship.x) <= SHIP_LASER_HALF_WIDTH) {
+        f.laserDamageCarry += SHIP_LASER_DPS * dt;
+        while (f.laserDamageCarry >= 1 && (state === 'playing' || state === 'fuse')) {
+          f.laserDamageCarry -= 1;
+          policeHit();
+        }
+      } else {
+        f.laserDamageCarry = 0;
+      }
+      if (f.laserTimer <= 0) {
+        f.laserActive = false;
+        f.laserTimer = 0;
+        f.laserColumns = new Set();
+        f.laserDamageCarry = 0;
+      }
+    }
+  }
+
+  function setEndingUi(active) {
+    if (dom.app) dom.app.classList.toggle('is-ending', active);
+    if (dom.game) dom.game.classList.toggle('is-ending', active);
+  }
+
+  function beginEnding(source) {
+    if (!currentLevel || !player) return;
+    health = 1;
+    commitBest();
+    updateHUD();
+    updateSidePanel();
+    state = 'ending';
+    ending = {
+      time: 0,
+      shipX: source && source.ship ? source.ship.x : playerPixel().x,
+      shipY: source && source.ship ? source.ship.y : camY + 80,
+    };
+    clearInputs();
+    hideOverlay();
+    dom.fuseBanner.hidden = true;
+    dom.fuseBanner.classList.remove('is-safe');
+    dom.policeBanner.hidden = true;
+    dom.toast.classList.remove('is-visible');
+    window.clearTimeout(toastTimer);
+    setEndingUi(true);
+    syncTopbar();
+    syncTouchControls();
+    sfx.carExplosion();
+  }
+
+  function updateEnding(dt) {
+    if (ending) ending.time += dt;
+  }
+
+  function endingPhase() {
+    if (!ending) return null;
+    const t = ending.time;
+    if (t < ENDING_EXPLOSION_TIME) return 'explosion';
+    if (t < ENDING_EXPLOSION_TIME + ENDING_BLACKOUT_TIME) return 'blackout';
+    if (t < ENDING_EXPLOSION_TIME + ENDING_BLACKOUT_TIME + ENDING_JAIL_TIME) return 'jail';
+    if (t < ENDING_EXPLOSION_TIME + ENDING_BLACKOUT_TIME + ENDING_JAIL_TIME + ENDING_ZOOM_TIME) return 'newspaper';
+    if (t < ENDING_THE_END_TIME) return 'blackout2';
+    return 'theend';
+  }
+
   function startPoliceWave() {
-    if (!policeArrived) return;
+    if (!policeArrived || policeFinalWaveActive) return;
+    const limit = policeWaveLimit();
     policeWave++;
+    if (policeWave >= limit) {
+      policeFinalWaveActive = true;
+      policeWaveTimer = 0;
+      if (policeWaveLimit() === POLICE_WAVE_LIMIT_FINAL) startShipFinale();
+      else startPlaneFinale();
+      return;
+    }
     policeWaveTimer = POLICE_WAVE_INTERVAL;
     makeCop(chooseCopSpawnColumn(policeWave), 0.35 + (policeWave % 3) * 0.1);
     const car = policeWave >= POLICE_CAR_FIRST_WAVE ? spawnPoliceCar() : null;
@@ -7362,15 +8570,16 @@
     policeHit();
   }
 
-  function fireHeliRound(originX, originY) {
-    heli.shotsFired++;
-    heli.muzzleFlash = 0.07;
+  function fireHeliRound(unit, originX, originY) {
+    if (!unit) return;
+    unit.shotsFired++;
+    unit.muzzleFlash = 0.07;
     if (Math.random() < HELI_HIT_CHANCE) {
-      heli.hits++;
+      unit.hits++;
       spawnPoliceShot(originX, originY);
       policeHit();
     } else {
-      heli.misses++;
+      unit.misses++;
       spawnHeliMissShot(originX, originY);
     }
     sfx.gunshot();
@@ -7378,7 +8587,11 @@
 
   function policeHit() {
     if (!currentLevel || (state !== 'playing' && state !== 'fuse')) return;
-    health = Math.max(0, health - BULLET_DAMAGE);
+    // The wave-20 ship finale is a scripted ending: bullets and the laser can
+    // hurt the player, but cannot end the run before the self-destruct. That
+    // self-destruct is what drops the player to exactly 1 HP.
+    const healthFloor = finalEvent && policeFinalWaveActive && finalEvent.type === 'ship' ? 1 : 0;
+    health = Math.max(healthFloor, health - BULLET_DAMAGE);
     if (policeHurtFxCooldown <= 0) {
       const pp = playerPixel();
       addFloater(`SHOT!  −${BULLET_DAMAGE} health`, pp.x, pp.y - 36, '#b9d8ff', 16, 1.0);
@@ -7526,13 +8739,13 @@
     }
   }
 
-  function heliHasSight() {
-    if (!heli || !player || !currentLevel) return false;
+  function heliHasSight(unit = heli) {
+    if (!unit || !player || !currentLevel) return false;
     const pp = playerPixel();
     const targetX = pp.x;
     const targetY = pp.y - 4;
-    const originX = heli.x;
-    const originY = heli.y;
+    const originX = unit.x;
+    const originY = unit.y;
     const distance = Math.hypot(targetX - originX, targetY - originY);
     if (distance < 1) return true;
     // Sample the straight line at two-pixel intervals. Out-of-map sky cells are
@@ -7550,12 +8763,12 @@
     return true;
   }
 
-  function heliGunAim(hover = 0, visible = true) {
-    if (!heli || !player) {
+  function heliGunAim(hover = 0, visible = true, unit = heli) {
+    if (!unit || !player) {
       return { angle: HELI_GUN_REST_ANGLE, pivotX: 0, pivotY: 0, muzzleX: 0, muzzleY: 0 };
     }
-    const pivotX = heli.x + HELI_GUN_PIVOT_X;
-    const pivotY = heli.y + hover + HELI_GUN_PIVOT_Y;
+    const pivotX = unit.x + HELI_GUN_PIVOT_X;
+    const pivotY = unit.y + hover + HELI_GUN_PIVOT_Y;
     let angle = HELI_GUN_REST_ANGLE;
     if (visible) {
       const pp = playerPixel();
@@ -7574,40 +8787,67 @@
     };
   }
 
-  function updateHeli(dt) {
-    if (!heli || !player) return;
-    const targetX = cellPX(player.cx) + HELI_OFFSET_X;
-    heli.x += (targetX - heli.x) * (1 - Math.exp(-dt * HELI_FOLLOW_RATE));
-    const hasSight = heliHasSight();
-    const aim = heliGunAim(0, hasSight);
-    heli.gunAngle = aim.angle;
-    const armed = policeWave >= 2;
+  function updateHeliUnit(unit, dt) {
+    if (!unit || !player) return;
+    const targetX = cellPX(player.cx) + HELI_OFFSET_X + (unit.offsetX || 0);
+    unit.x += (targetX - unit.x) * (1 - Math.exp(-dt * HELI_FOLLOW_RATE));
+    const hasSight = heliHasSight(unit);
+    const aim = heliGunAim(0, hasSight, unit);
+    unit.gunAngle = aim.angle;
+    const armed = unit.armed !== undefined ? unit.armed : policeWave >= 2;
     if (armed) {
-      heli.gunDeploy = Math.min(1, heli.gunDeploy + dt / HELI_GUN_DEPLOY_TIME);
+      unit.gunDeploy = Math.min(1, unit.gunDeploy + dt / HELI_GUN_DEPLOY_TIME);
     } else {
-      heli.gunDeploy = 0;
+      unit.gunDeploy = 0;
     }
-    const ready = armed && heli.gunDeploy >= 1;
+    const ready = armed && unit.gunDeploy >= 1;
     if (ready && hasSight) {
-      heli.spinup = Math.min(1, heli.spinup + dt / HELI_GUN_SPINUP_TIME);
+      unit.spinup = Math.min(1, unit.spinup + dt / HELI_GUN_SPINUP_TIME);
     } else {
-      heli.spinup = 0;
+      unit.spinup = 0;
     }
-    const revved = ready && hasSight && heli.spinup >= 1;
+    const revved = ready && hasSight && unit.spinup >= 1;
     const idleSpin = armed ? HELI_GUN_IDLE_SPIN : 0;
-    heli.spin = (heli.spin + dt * (idleSpin + (HELI_GUN_MAX_SPIN - idleSpin) * heli.spinup)) % (Math.PI * 2);
-    heli.muzzleFlash = Math.max(0, heli.muzzleFlash - dt);
+    unit.spin = (unit.spin + dt * (idleSpin + (HELI_GUN_MAX_SPIN - idleSpin) * unit.spinup)) % (Math.PI * 2);
+    unit.muzzleFlash = Math.max(0, unit.muzzleFlash - dt);
     if (revved) {
-      heli.shotTimer -= dt;
+      unit.shotTimer -= dt;
       let fired = 0;
-      while (heli.shotTimer <= 0 && fired < 8) {
-        heli.shotTimer += HELI_SHOT_INTERVAL;
-        fireHeliRound(aim.muzzleX, aim.muzzleY);
+      while (unit.shotTimer <= 0 && fired < 8) {
+        unit.shotTimer += HELI_SHOT_INTERVAL;
+        fireHeliRound(unit, aim.muzzleX, aim.muzzleY);
         fired++;
       }
     } else {
-      heli.shotTimer = Math.max(0, heli.shotTimer - dt);
+      unit.shotTimer = Math.max(0, unit.shotTimer - dt);
     }
+  }
+
+  function updateHeli(dt) {
+    if (heli) updateHeliUnit(heli, dt);
+    for (const unit of extraHelis) updateHeliUnit(unit, dt);
+  }
+
+  function spawnExtraHeli() {
+    if (!player) return null;
+    const extra = {
+      x: cellPX(player.cx) + HELI_OFFSET_X + 150,
+      y: 50,
+      offsetX: 150,
+      shotTimer: 0,
+      shotsFired: 0,
+      hits: 0,
+      misses: 0,
+      gunAngle: HELI_GUN_REST_ANGLE,
+      gunDeploy: 1,
+      spinup: 0,
+      spin: Math.random() * Math.PI * 2,
+      muzzleFlash: 0,
+      armed: true,
+      phase: 1.7 + extraHelis.length * 1.3,
+    };
+    extraHelis.push(extra);
+    return extra;
   }
 
   function explodePoliceCar(car) {
@@ -7689,11 +8929,16 @@
         arrivePolice();
       }
     } else {
-      policeWaveTimer = Math.max(0, policeWaveTimer - dt);
-      if (policeWaveTimer <= 0) startPoliceWave();
+      if (!policeFinalWaveActive) {
+        policeWaveTimer = Math.max(0, policeWaveTimer - dt);
+        if (policeWaveTimer <= 0) startPoliceWave();
+      }
       updatePoliceCars(dt);
       updateCops(dt);
       updateHeli(dt);
+      updateMechaUnits(dt);
+      if (policeFinalWaveActive) updateFinalEvent(dt);
+      if (state !== 'playing' && state !== 'fuse') return;
     }
     updatePoliceShots(dt);
   }
@@ -7990,7 +9235,7 @@
     }
   }
 
-  function drawHeliMinigun(deploy, gun) {
+  function drawHeliMinigun(deploy, gun, unit = heli) {
     const d = clamp(deploy, 0, 1);
     const length = HELI_GUN_LENGTH * d;
     ctx.save();
@@ -8014,7 +9259,7 @@
     ctx.rotate(-gun.angle);
     const barrels = [];
     for (let i = 0; i < HELI_GUN_BARRELS; i++) {
-      const phase = heli.spin + i * (Math.PI * 2 / HELI_GUN_BARRELS);
+      const phase = (unit ? unit.spin : 0) + i * (Math.PI * 2 / HELI_GUN_BARRELS);
       barrels.push({ y: Math.sin(phase) * 2.05, depth: Math.cos(phase) });
     }
     barrels.sort((a, b) => a.depth - b.depth);
@@ -8081,8 +9326,8 @@
     ctx.arc(-0.8, -1.2, 1.35, 0, Math.PI * 2);
     ctx.fill();
 
-    if (heli.muzzleFlash > 0) {
-      const k = clamp(heli.muzzleFlash / 0.07, 0, 1);
+    if (unit && unit.muzzleFlash > 0) {
+      const k = clamp(unit.muzzleFlash / 0.07, 0, 1);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.translate(-length - 4.6, 0);
@@ -8102,14 +9347,14 @@
     ctx.restore();
   }
 
-  function drawHelicopter(t) {
-    if (!heli || !player) return;
+  function drawHelicopterUnit(t, unit, index = 0) {
+    if (!unit || !player) return;
     const pp = playerPixel();
-    const hover = Math.sin(t * 2.4) * 2.2;
-    const hasSight = heliHasSight();
-    const gun = heliGunAim(hover, hasSight);
+    const hover = Math.sin(t * 2.4 + (unit.phase || 0)) * 2.2;
+    const hasSight = heliHasSight(unit);
+    const gun = heliGunAim(hover, hasSight, unit);
     ctx.save();
-    ctx.translate(heli.x, heli.y + hover);
+    ctx.translate(unit.x, unit.y + hover);
 
     // Searchlight wash on the top row while the player is surfaced.
     if (player.cy <= GROUND_ROW) {
@@ -8121,8 +9366,8 @@
       ctx.fillStyle = beam;
       ctx.beginPath();
       ctx.moveTo(5, 10);
-      ctx.lineTo(pp.x - heli.x + 26, pp.y);
-      ctx.lineTo(pp.x - heli.x - 12, pp.y);
+      ctx.lineTo(pp.x - unit.x + 26, pp.y);
+      ctx.lineTo(pp.x - unit.x - 12, pp.y);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
@@ -8204,15 +9449,20 @@
 
     // Retractable chin gatling. The bay is closed on wave 1, then the
     // six-barrel assembly extends outward after the helicopter arms.
-    drawHeliMinigun(heli.gunDeploy || 0, gun);
+    drawHeliMinigun(unit.gunDeploy || 0, gun, unit);
 
     // Label.
     ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
     ctx.font = `800 6px ${FONT_BODY}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('POLICE', -3, -3);
+    ctx.fillText(index > 0 ? `POLICE ${index + 1}` : 'POLICE', -3, -3);
     ctx.restore();
+  }
+
+  function drawHelicopter(t) {
+    if (heli) drawHelicopterUnit(t, heli, 0);
+    for (let i = 0; i < extraHelis.length; i++) drawHelicopterUnit(t, extraHelis[i], i + 1);
   }
 
   function drawCop(cop, t) {
@@ -8461,6 +9711,183 @@
     }
   }
 
+  function drawWalkerMecha(mech, t) {
+    if (!mech || !mech.alive) return;
+    const cx = cellPX(mech.x + 1);
+    const cy = cellPX(mech.y + 1);
+    const face = player && player.cx < mech.x + 1 ? -1 : 1;
+    const bob = Math.sin(t * 4.2 + mech.id * 1.4) * 1.2;
+    const second = mech.mark >= 2;
+    const armor = second ? '#5c7fa7' : '#5bb6cf';
+    const armorDark = second ? '#293f5d' : '#2d6b86';
+    const armorLight = second ? '#b7d5ea' : '#b5e6ef';
+    const glow = second ? '#ff9a7a' : '#9be9ff';
+
+    ctx.save();
+    ctx.translate(cx, cy + bob);
+
+    // Ground shadow.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+    ctx.beginPath();
+    ctx.ellipse(0, 34, 33, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.scale(face, 1);
+
+    // Legs and feet: two-block-tall walker (80 px = 2 tiles).
+    for (const lx of [-20, 8]) {
+      fillRoundRect(ctx, lx, 2, 18, 29, 5, armorDark);
+      ctx.strokeStyle = '#0a1b29';
+      ctx.lineWidth = 2.4;
+      roundRectPath(ctx, lx, 2, 18, 29, 5);
+      ctx.stroke();
+      fillRoundRect(ctx, lx - 2, 26, 23, 12, 4, armor);
+      roundRectPath(ctx, lx - 2, 26, 23, 12, 4);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.fillRect(lx + 2, 6, 4, 18);
+      ctx.fillStyle = '#122a3a';
+      ctx.fillRect(lx + 3, 18, 12, 4);
+    }
+
+    // Hips and central torso.
+    fillRoundRect(ctx, -24, -14, 48, 20, 6, armorDark);
+    ctx.strokeStyle = '#091927';
+    ctx.lineWidth = 2.4;
+    roundRectPath(ctx, -24, -14, 48, 20, 6);
+    ctx.stroke();
+    fillRoundRect(ctx, -29, -28, 58, 22, 8, armor);
+    ctx.strokeStyle = '#091927';
+    roundRectPath(ctx, -29, -28, 58, 22, 8);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(-24, -25, 45, 3);
+
+    // Shoulder pods.
+    for (const sx of [-35, 21]) {
+      fillRoundRect(ctx, sx, -32, 17, 23, 5, armor);
+      ctx.strokeStyle = '#081724';
+      ctx.lineWidth = 2.2;
+      roundRectPath(ctx, sx, -32, 17, 23, 5);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+      ctx.fillRect(sx + 3, -27, 11, 13);
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(sx + 8.5, -21, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Cockpit and glass.
+    fillRoundRect(ctx, -14, -42, 28, 18, 6, armorDark);
+    ctx.strokeStyle = '#071523';
+    ctx.lineWidth = 2.2;
+    roundRectPath(ctx, -14, -42, 28, 18, 6);
+    ctx.stroke();
+    ctx.fillStyle = '#0b2230';
+    ctx.beginPath();
+    ctx.moveTo(-10, -38);
+    ctx.lineTo(10, -38);
+    ctx.lineTo(8, -28);
+    ctx.lineTo(-8, -28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = glow;
+    ctx.globalAlpha = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(-8, -36);
+    ctx.lineTo(8, -36);
+    ctx.lineTo(6, -32);
+    ctx.lineTo(-6, -32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    // Tiny pilot silhouette.
+    ctx.fillStyle = '#0c1a20';
+    ctx.beginPath();
+    ctx.arc(0, -33.5, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(-2.5, -31, 5, 4);
+    // Antenna.
+    ctx.strokeStyle = '#718996';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(10, -42);
+    ctx.lineTo(13, -50);
+    ctx.stroke();
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(13, -50.5, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Forward gun arm.
+    fillRoundRect(ctx, 22, -21, 15, 14, 4, armorDark);
+    ctx.strokeStyle = '#071523';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, 22, -21, 15, 14, 4);
+    ctx.stroke();
+    fillRoundRect(ctx, 32, -18, 21, 7, 3, '#273540');
+    ctx.strokeStyle = '#07131b';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, 32, -18, 21, 7, 3);
+    ctx.stroke();
+    ctx.fillStyle = glow;
+    ctx.fillRect(50, -17, 3, 5);
+    fillRoundRect(ctx, 32, -10, 7, 11, 2, '#1d2b35');
+    ctx.strokeStyle = '#061118';
+    ctx.lineWidth = 1.3;
+    roundRectPath(ctx, 32, -10, 7, 11, 2);
+    ctx.stroke();
+
+    // Muzzle flash.
+    if (mech.muzzleFlash > 0) {
+      const k = clamp(mech.muzzleFlash / 0.12, 0, 1);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255, 224, 145, ${0.9 * k})`;
+      ctx.beginPath();
+      ctx.moveTo(53, -14.5);
+      ctx.lineTo(63 + k * 5, -18);
+      ctx.lineTo(63 + k * 5, -11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(55, -14.5, 4.5 * k, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Mark label on the chest.
+    ctx.fillStyle = 'rgba(4, 14, 19, 0.7)';
+    ctx.beginPath();
+    ctx.arc(-4, -2, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = glow;
+    ctx.font = `900 10px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(second ? 'II' : 'I', -4, -2);
+
+    if (mech.hp < mech.maxHp) {
+      const ratio = clamp(mech.hp / mech.maxHp, 0, 1);
+      fillRoundRect(ctx, -31, -55, 62, 5, 2.5, 'rgba(6, 12, 18, 0.85)');
+      fillRoundRect(ctx, -29, -53.8, 58 * ratio, 2.5, 1.25, glow);
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 247, 221, 0.82)';
+    ctx.font = `800 8px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(second ? 'MARK II' : 'MARK I', cx, cy - 58);
+    ctx.restore();
+  }
+
+  function drawMechaUnits(t) {
+    for (const mech of mechaUnits) drawWalkerMecha(mech, t);
+  }
+
   function drawPolice(t) {
     if (!policeCalled) return;
     if (heli) drawHelicopter(t);
@@ -8503,6 +9930,10 @@
 
   function update(dt) {
     if (state === 'menu' || state === 'paused') return;
+    if (state === 'ending') {
+      updateEnding(dt);
+      return;
+    }
     if (state === 'dungeon') {
       updateDungeon(dt);
       return;
@@ -8688,6 +10119,30 @@
             dungeonCopCount: DUNGEON_COP_COUNT,
             dungeonCopHp: DUNGEON_COP_HP,
             dungeonMechaHp: DUNGEON_MECHA_HP,
+            policeFinalLevel: POLICE_FINAL_LEVEL,
+            policeWaveLimitDefault: POLICE_WAVE_LIMIT_DEFAULT,
+            policeWaveLimitFinal: POLICE_WAVE_LIMIT_FINAL,
+            planeBombDamage: PLANE_BOMB_DAMAGE,
+            planeImpactAt: PLANE_IMPACT_AT,
+            shipLaserSeconds: SHIP_LASER_SECONDS,
+            shipLaserDps: SHIP_LASER_DPS,
+            shipLaserSpeed: SHIP_LASER_SPEED,
+            shipLaserHalfWidth: SHIP_LASER_HALF_WIDTH,
+            shipMoveTimes: [SHIP_MOVE1_AT, SHIP_MOVE2_AT, SHIP_MOVE3_AT, SHIP_MOVE4_AT],
+            walkerSize: WALKER_SIZE,
+            walkerMark1Hp: WALKER_MARK1_HP,
+            walkerMark2Hp: WALKER_MARK2_HP,
+            walkerMark1FireInterval: WALKER_MARK1_FIRE_INTERVAL,
+            walkerMark2FireInterval: WALKER_MARK2_FIRE_INTERVAL,
+            walkerMoveInterval: WALKER_MOVE_INTERVAL,
+            endingTimes: {
+              explosion: ENDING_EXPLOSION_TIME,
+              blackout: ENDING_BLACKOUT_TIME,
+              jail: ENDING_JAIL_TIME,
+              zoom: ENDING_ZOOM_TIME,
+              blackout2: ENDING_BLACKOUT2_TIME,
+              theEnd: ENDING_THE_END_TIME,
+            },
             heliOfficerSpeedBuff: HELI_OFFICER_SPEED_BUFF,
           },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
@@ -8850,7 +10305,26 @@
             timer: policeTimer,
             arrived: policeArrived,
             wave: policeWave,
+            waveLimit: policeWaveLimit(),
+            finalWaveActive: policeFinalWaveActive,
             waveTimer: policeWaveTimer,
+            finalEvent: finalEvent ? {
+              type: finalEvent.type,
+              time: finalEvent.time,
+              moveIndex: finalEvent.moveIndex,
+              ship: finalEvent.ship ? { x: finalEvent.ship.x, y: finalEvent.ship.y } : null,
+              laserActive: !!finalEvent.laserActive,
+              laserTimer: finalEvent.laserTimer || 0,
+              laserColumns: finalEvent.laserColumns ? finalEvent.laserColumns.size : 0,
+              mechaSpawned: !!finalEvent.mechaSpawned,
+              heliSpawned: !!finalEvent.heliSpawned,
+              selfDestructed: !!finalEvent.selfDestructed,
+              planeX: finalEvent.planeX,
+              planeY: finalEvent.planeY,
+              bomb: finalEvent.bomb ? { x: finalEvent.bomb.x, y: finalEvent.bomb.y } : null,
+              impact: !!finalEvent.impact,
+              done: !!finalEvent.done,
+            } : null,
             stunTimer: policeStunTimer,
             timerRate: policeResponseRate(),
             waveTimerRate: 1,
@@ -8900,8 +10374,28 @@
               spin: heli.spin,
               muzzleFlash: heli.muzzleFlash,
             } : null,
+            extraHelis: extraHelis.map((unit) => ({
+              x: unit.x,
+              y: unit.y,
+              shots: unit.shotsFired,
+              gunDeploy: unit.gunDeploy,
+              spinup: unit.spinup,
+              revved: unit.armed && unit.gunDeploy >= 1 && unit.spinup >= 1 && heliHasSight(unit),
+            })),
+            mechas: mechaUnits.map((mech) => ({
+              id: mech.id,
+              mark: mech.mark,
+              x: mech.x,
+              y: mech.y,
+              hp: mech.hp,
+              maxHp: mech.maxHp,
+              mined: mech.mined,
+              fireTimer: mech.fireTimer,
+              alive: mech.alive,
+            })),
             hurtFxCooldown: policeHurtFxCooldown,
           },
+          ending: ending ? { time: ending.time, phase: endingPhase() } : null,
         };
       },
       start() {
@@ -8928,6 +10422,21 @@
       setCarSummonTimer(seconds, index = 0) {
         const car = policeCars[index];
         if (car && Number.isFinite(Number(seconds))) car.summonTimer = Math.max(0, Number(seconds));
+      },
+      advanceFinalEvent(seconds) {
+        if (!finalEvent || !Number.isFinite(Number(seconds))) return false;
+        finalEvent.time += Math.max(0, Number(seconds));
+        updateFinalEvent(0);
+        return true;
+      },
+      advanceEnding(seconds) {
+        if (!ending || !Number.isFinite(Number(seconds))) return false;
+        ending.time += Math.max(0, Number(seconds));
+        return true;
+      },
+      spawnWalkerMecha(mark = 2, col = null) {
+        const mech = spawnWalkerMecha(mark, col);
+        return mech ? mech.id : null;
       },
       dig(x, y) {
         return debugDig(x, y);
