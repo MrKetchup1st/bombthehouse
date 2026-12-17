@@ -59,13 +59,22 @@
   const CAMERA_HOUSE_CLEARANCE = 12;
   // Cameras slow both walking through old tunnel and digging new soil.
   const CAMERA_SLOW_FACTOR = 0.75;
-  // Level 4+ ground sensors cover the other half of the underground: rows
-  // below the camera band, at the same horizontal scan radius. They are buried
-  // alarm nodes; detection does not destroy them, only the player mining one does.
+  // Level 4+ ground sensors cover the other half of the underground. Their
+  // secondary suspicion halo is rows 9-17 within six columns; the inner pulse
+  // lane is two blocks smaller in both directions (radius 4, rows 10-16).
+  // Sensors survive detection and only break when the player mines their cell.
   const SENSOR_FIRST_COL = CAMERA_FIRST_COL + CAMERA_SPACING / 2;
   const SENSOR_START_ROW = GROUND_ROW + CAMERA_SCAN_DEPTH;
   const SENSOR_ROW_MID = SENSOR_START_ROW + Math.floor((ROWS - SENSOR_START_ROW) / 2);
   const SENSOR_HOUSE_CLEARANCE = CAMERA_HOUSE_CLEARANCE;
+  const SENSOR_SUSPICION_RADIUS = CAMERA_SCAN_RADIUS;
+  const SENSOR_SUSPICION_END_ROW = ROWS - 1;
+  const SENSOR_PULSE_RADIUS = SENSOR_SUSPICION_RADIUS - 2;
+  const SENSOR_PULSE_START_ROW = SENSOR_START_ROW + 1;
+  const SENSOR_PULSE_END_ROW = SENSOR_SUSPICION_END_ROW - 1;
+  const SENSOR_PULSE_SLOW_FACTOR = 0.75;
+  const SENSOR_SUSPICION_SECONDS = 2;
+  const SENSOR_SUSPICION_DRAIN_RATE = 0.10;
   // Level 4+ water pipes: solid 2x2/3x3 blocks, two mining ticks to burst.
   // A burst flushes the player through soil toward the nearest surveillance
   // device, stopping at stone. Big 3x3 pipes also cause dirty water.
@@ -268,9 +277,12 @@
     'The police helicopter needs one continuous second of direct line of sight before its gatling can fire.',
     'The helicopter sprays 75 rounds per second, but each round has only a 15% chance to hit you; the rest land beside you.',
     'Level 4+ introduces water pipes and buried ground sensors. Sensors watch the lower half; cameras watch the upper half.',
-    'Breaking a water pipe takes two mining ticks. The burst flushes you toward the nearest camera or ground sensor, tearing through soil but not stone.',
+    'Breaking a water pipe takes two mining ticks. The burst tears through soil but not stone.',
+    'A pipe burst pulls you toward the nearest camera or sensor but stops outside its detection range.',
     'A 3x3 water pipe splashes dirty water on you: walking and digging are slower for the next 20 blocks.',
-    'Ground sensors call the police when you enter their yellow lower-half scan band, but they only break when you mine their block.',
+    'Ground sensor pulses slow you in the bright inner band.',
+    "A ground sensor's wider yellow halo builds suspicion; at 100% it calls the police.",
+    'Ground sensors only break when you mine their block.',
     'The Sub machine gun costs 100 coins to unlock in the Arsenal. Once bought, it is selected automatically — press 1 to equip it in a run.',
     'The SMG starts unequipped each house. It cannot reload while equipped — mine 25 blocks while it is unequipped to reload it.',
     'Equipping the SMG resets any blocks-mined reload progress you had built up while it was unequipped.',
@@ -894,7 +906,7 @@
         rows.sort((a, b) => Math.abs(a - SENSOR_ROW_MID) - Math.abs(b - SENSOR_ROW_MID));
         const row = rows.find((y) => tiles[y][col] === 'dirt' && !items[y][col]);
         if (row === undefined) continue;
-        sensors.push({ col, row, destroyed: false });
+        sensors.push({ col, row, destroyed: false, suspicion: 0 });
       }
     }
 
@@ -4379,6 +4391,7 @@
   function breakGroundSensor(sensor) {
     if (!sensor || sensor.destroyed) return false;
     sensor.destroyed = true;
+    sensor.suspicion = 0;
     const px = cellPX(sensor.col);
     const py = cellPX(sensor.row);
     sparkBurst(px, py, '#9ceeff', 12);
@@ -4448,11 +4461,10 @@
     let finalY = player.cy;
     for (const cell of cells) {
       const { x, y } = cell;
-      // A ground sensor should be entered (the flush trips the alarm but does
-      // not destroy the sensor, which only the player's mining can break).
-      // For a surface camera, stop one cell short so the flush trips it rather
-      // than destroying its post by landing underneath it.
-      if (target.kind === 'camera' && x === target.x && y === target.y) break;
+      // Never deposit the player on a device or inside any intact camera watch
+      // band / sensor suspicion halo. The flush stops at the first safe cell.
+      if (x === target.x && y === target.y) break;
+      if (cellUnderSurveillance(x, y)) break;
       if (!isUnderground(x, y)) break;
       const tile = currentLevel.tiles[y][x];
       if (tile === 'rock' || tile === 'weak') break;
@@ -4619,12 +4631,12 @@
   }
 
   function updateMovement(dt) {
-    const slow = playerUnderCameraWatch() ? CAMERA_SLOW_FACTOR : 1;
+    const slow = movementSlowFactor();
     const dirtySlow = dirtyWaterBlocks > 0 ? DIRTY_WATER_SLOW_FACTOR : 1;
     const speed = (state === 'fuse' ? 1.1 : 1) * slow * dirtySlow;
     // Treat frame time as a travel budget so movement stays consistent even when
-    // a frame has to cover more than one cell. Cameras and dirty water scale
-    // that budget, so both digging and walking stay reliable while slowed.
+    // a frame has to cover more than one cell. Cameras, sensor pulses, and dirty
+    // water scale that budget, so digs and walks stay reliable while slowed.
     let budget = dt * speed;
     if (bumpCooldown > 0) bumpCooldown -= dt;
 
@@ -5348,15 +5360,59 @@
   // Surveillance cameras and police response
   // -------------------------------------------------------------------------
 
+  function cameraCoversCell(cam, x, y) {
+    if (!cam) return false;
+    if (y < GROUND_ROW || y >= GROUND_ROW + CAMERA_SCAN_DEPTH) return false;
+    return Math.abs(x - cam.col) <= CAMERA_SCAN_RADIUS;
+  }
+
   function cameraSeesPlayer(cam) {
-    if (!player || cam.destroyed) return false;
-    if (player.cy < GROUND_ROW || player.cy >= GROUND_ROW + CAMERA_SCAN_DEPTH) return false;
-    return Math.abs(player.cx - cam.col) <= CAMERA_SCAN_RADIUS;
+    if (!player || !cam || cam.destroyed) return false;
+    return cameraCoversCell(cam, player.cx, player.cy);
   }
 
   function playerUnderCameraWatch() {
     if (!currentLevel || !currentLevel.cameras || !player) return false;
     return currentLevel.cameras.some((cam) => cameraSeesPlayer(cam));
+  }
+
+  function sensorSuspicionCoversCell(sensor, x, y) {
+    if (!sensor) return false;
+    if (y < SENSOR_START_ROW || y > SENSOR_SUSPICION_END_ROW) return false;
+    return Math.abs(x - sensor.col) <= SENSOR_SUSPICION_RADIUS;
+  }
+
+  function sensorPulseCoversCell(sensor, x, y) {
+    if (!sensor) return false;
+    if (y < SENSOR_PULSE_START_ROW || y > SENSOR_PULSE_END_ROW) return false;
+    return Math.abs(x - sensor.col) <= SENSOR_PULSE_RADIUS;
+  }
+
+  function sensorSeesPlayer(sensor) {
+    if (!player || !sensor || sensor.destroyed) return false;
+    return sensorSuspicionCoversCell(sensor, player.cx, player.cy);
+  }
+
+  function sensorPulsesPlayer(sensor) {
+    if (!player || !sensor || sensor.destroyed) return false;
+    return sensorPulseCoversCell(sensor, player.cx, player.cy);
+  }
+
+  function playerUnderSensorPulse() {
+    if (!currentLevel || !currentLevel.sensors || !player) return false;
+    return currentLevel.sensors.some((sensor) => sensorPulsesPlayer(sensor));
+  }
+
+  function movementSlowFactor() {
+    const camera = playerUnderCameraWatch() ? CAMERA_SLOW_FACTOR : 1;
+    const sensorPulse = playerUnderSensorPulse() ? SENSOR_PULSE_SLOW_FACTOR : 1;
+    return camera * sensorPulse;
+  }
+
+  function cellUnderSurveillance(x, y) {
+    if (!currentLevel) return false;
+    if ((currentLevel.cameras || []).some((cam) => !cam.destroyed && cameraCoversCell(cam, x, y))) return true;
+    return (currentLevel.sensors || []).some((sensor) => !sensor.destroyed && sensorSuspicionCoversCell(sensor, x, y));
   }
 
   function destroyCamera(cam) {
@@ -5408,27 +5464,29 @@
     sfx.police();
     showToast(
       kind === 'sensor'
-        ? 'Ground sensor tripped — police are on the way.'
+        ? 'Ground sensor suspicion maxed — police are on the way.'
         : 'Camera tripped — police are on the way.',
       3200
     );
     updatePoliceHud();
   }
 
-  function sensorSeesPlayer(sensor) {
-    if (!player || !sensor || sensor.destroyed) return false;
-    if (player.cy < SENSOR_START_ROW) return false;
-    return Math.abs(player.cx - sensor.col) <= CAMERA_SCAN_RADIUS;
-  }
-
-  function updateGroundSensors() {
+  function updateGroundSensors(dt) {
     if (!currentLevel || !currentLevel.sensors) return;
     if (state !== 'playing' && state !== 'fuse') return;
     for (const sensor of currentLevel.sensors) {
-      if (sensor.destroyed || !sensorSeesPlayer(sensor)) continue;
-      // Detection only trips the alarm. The sensor itself survives until its
-      // block is mined by the player.
-      if (!policeCalled) callPolice(null, 'sensor');
+      if (sensor.destroyed) {
+        sensor.suspicion = 0;
+        continue;
+      }
+      if (sensorSeesPlayer(sensor)) {
+        // One suspicious second adds 50%; two continuous seconds reaches 100%.
+        sensor.suspicion = Math.min(1, (sensor.suspicion || 0) + dt / SENSOR_SUSPICION_SECONDS);
+        if (sensor.suspicion >= 1 && !policeCalled) callPolice(null, 'sensor');
+      } else {
+        // The suspicion meter drains by 10 percentage points per second.
+        sensor.suspicion = Math.max(0, (sensor.suspicion || 0) - dt * SENSOR_SUSPICION_DRAIN_RATE);
+      }
     }
   }
 
@@ -6122,20 +6180,13 @@
 
   function drawSensorZones() {
     if (!currentLevel || !currentLevel.sensors || !currentLevel.sensors.length) return;
-    const topRow = SENSOR_START_ROW;
-    const bottomRow = ROWS - 1;
     const viewLeft = camX - TILE;
     const viewRight = camX + VIEW_W + TILE;
     const viewTop = camY - TILE;
     const viewBottom = camY + VIEW_H + TILE;
-    ctx.save();
-    ctx.fillStyle = 'rgba(255, 205, 64, 0.13)';
-    ctx.strokeStyle = 'rgba(255, 225, 112, 0.27)';
-    ctx.lineWidth = 1;
-    for (const sensor of currentLevel.sensors) {
-      if (sensor.destroyed) continue;
-      const leftCol = Math.max(0, sensor.col - CAMERA_SCAN_RADIUS);
-      const rightCol = Math.min(mapCols() - 1, sensor.col + CAMERA_SCAN_RADIUS);
+    const drawBand = (sensor, radius, topRow, bottomRow) => {
+      const leftCol = Math.max(0, sensor.col - radius);
+      const rightCol = Math.min(mapCols() - 1, sensor.col + radius);
       for (let row = topRow; row <= bottomRow; row++) {
         const y = row * TILE;
         if (y + TILE < viewTop || y > viewBottom) continue;
@@ -6146,6 +6197,19 @@
           ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
         }
       }
+    };
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (const sensor of currentLevel.sensors) {
+      if (sensor.destroyed) continue;
+      // Secondary suspicion halo (rows 9-17, radius 6).
+      ctx.fillStyle = 'rgba(255, 205, 64, 0.085)';
+      ctx.strokeStyle = 'rgba(255, 225, 112, 0.2)';
+      drawBand(sensor, SENSOR_SUSPICION_RADIUS, SENSOR_START_ROW, SENSOR_SUSPICION_END_ROW);
+      // Inner pulse lane (rows 10-16, radius 4): brighter and two blocks smaller.
+      ctx.fillStyle = 'rgba(255, 205, 64, 0.17)';
+      ctx.strokeStyle = 'rgba(255, 225, 112, 0.42)';
+      drawBand(sensor, SENSOR_PULSE_RADIUS, SENSOR_PULSE_START_ROW, SENSOR_PULSE_END_ROW);
     }
     ctx.restore();
   }
@@ -6187,6 +6251,31 @@
       }
 
       const pulse = 0.5 + 0.5 * Math.sin(t * 3.8 + sensor.col * 0.4 + sensor.row * 0.7);
+      const pulseSlow = sensorPulsesPlayer(sensor);
+      const suspicion = clamp(sensor.suspicion || 0, 0, 1);
+
+      // Expanding yellow pulses stay inside the inner pulse lane.
+      const pulseW = (SENSOR_PULSE_RADIUS * 2 + 1) * TILE;
+      const pulseH = (SENSOR_PULSE_END_ROW - SENSOR_PULSE_START_ROW + 1) * TILE;
+      const maxPulseRadius = Math.hypot(pulseW / 2, pulseH / 2);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect((sensor.col - SENSOR_PULSE_RADIUS) * TILE, SENSOR_PULSE_START_ROW * TILE, pulseW, pulseH);
+      ctx.clip();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 3; i++) {
+        const phase = (t * 0.55 + i / 3 + sensor.col * 0.07 + sensor.row * 0.11) % 1;
+        const radius = 14 + phase * maxPulseRadius;
+        ctx.strokeStyle = pulseSlow
+          ? `rgba(255, 235, 150, ${0.38 * (1 - phase) + 0.08})`
+          : `rgba(255, 205, 64, ${0.2 * (1 - phase)})`;
+        ctx.lineWidth = pulseSlow ? 2.1 : 1.3;
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const glow = ctx.createRadialGradient(px, py, 2, px, py, 30 + pulse * 5);
@@ -6231,6 +6320,25 @@
       ctx.beginPath();
       ctx.arc(px - 1.2, py - 1.2, 1.05, 0, Math.PI * 2);
       ctx.fill();
+
+      // Suspicion meter above the sensor: 2 seconds to fill, drains 10%/s.
+      const barW = 36;
+      const barH = 5;
+      const bx = px - barW / 2;
+      const by = py - 34;
+      fillRoundRect(ctx, bx - 1, by - 1, barW + 2, barH + 2, 4, 'rgba(15, 10, 7, 0.78)');
+      fillRoundRect(ctx, bx, by, barW, barH, 2.5, 'rgba(255, 255, 255, 0.14)');
+      if (suspicion > 0) {
+        fillRoundRect(ctx, bx, by, barW * suspicion, barH, 2.5, suspicion >= 1 ? '#ff5a3d' : '#ffb347');
+      }
+      if (suspicion >= 1) {
+        ctx.globalAlpha = 0.45 + 0.45 * Math.sin(t * 9);
+        ctx.fillStyle = '#ffd9b8';
+        ctx.beginPath();
+        ctx.arc(px, by - 6, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
       ctx.restore();
     }
   }
@@ -6852,7 +6960,7 @@
       updateMovement(dt);
       updateSmg(dt);
       updateCameras(dt);
-      updateGroundSensors();
+      updateGroundSensors(dt);
       updatePolice(dt);
       refreshStanding();
       syncTouchControls();
@@ -7000,6 +7108,14 @@
             cameraScanEndRow: GROUND_ROW + CAMERA_SCAN_DEPTH - 1,
             sensorScanStartRow: SENSOR_START_ROW,
             sensorScanRadius: CAMERA_SCAN_RADIUS,
+            sensorSuspicionRadius: SENSOR_SUSPICION_RADIUS,
+            sensorSuspicionEndRow: SENSOR_SUSPICION_END_ROW,
+            sensorPulseRadius: SENSOR_PULSE_RADIUS,
+            sensorPulseStartRow: SENSOR_PULSE_START_ROW,
+            sensorPulseEndRow: SENSOR_PULSE_END_ROW,
+            sensorPulseSlowFactor: SENSOR_PULSE_SLOW_FACTOR,
+            sensorSuspicionSeconds: SENSOR_SUSPICION_SECONDS,
+            sensorSuspicionDrainRate: SENSOR_SUSPICION_DRAIN_RATE,
             heliOfficerSpeedBuff: HELI_OFFICER_SPEED_BUFF,
           },
           houseCenterX: currentLevel && currentLevel.meta ? currentLevel.meta.midX : null,
@@ -7074,11 +7190,24 @@
               row: sensor.row,
               destroyed: sensor.destroyed,
               seesPlayer: sensorSeesPlayer(sensor),
+              pulsesPlayer: sensorPulsesPlayer(sensor),
+              suspicion: sensor.suspicion || 0,
               coverageStartRow: SENSOR_START_ROW,
-              coverageRadius: CAMERA_SCAN_RADIUS,
+              coverageRadius: SENSOR_SUSPICION_RADIUS,
+              suspicionStartRow: SENSOR_START_ROW,
+              suspicionEndRow: SENSOR_SUSPICION_END_ROW,
+              suspicionRadius: SENSOR_SUSPICION_RADIUS,
+              pulseStartRow: SENSOR_PULSE_START_ROW,
+              pulseEndRow: SENSOR_PULSE_END_ROW,
+              pulseRadius: SENSOR_PULSE_RADIUS,
             }))
             : [],
           cameraSlow: playerUnderCameraWatch(),
+          movementSlow: movementSlowFactor(),
+          sensorPulseSlow: playerUnderSensorPulse(),
+          sensorSuspicionMax: currentLevel && currentLevel.sensors
+            ? Math.max(0, ...currentLevel.sensors.map((sensor) => sensor.suspicion || 0))
+            : 0,
           sound: { enabled: sfx.enabled, active: sfx.activeCount, context: sfx.contextState },
           levelStartScore,
           dugCount,
