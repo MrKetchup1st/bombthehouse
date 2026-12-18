@@ -212,7 +212,7 @@
   const CAR_APPROACH_DISTANCE = TILE * 12;
   const CAR_FALL_ACCEL = 900;
   const CAR_FALL_EXPLODE_DISTANCE = TILE * 2;
-  const CAR_HOUSE_FALLBACK_DISTANCE = 50;
+  const CAR_STOP_DISTANCE = 10;
   // Terrain is rendered lazily in small chunks instead of one 40,000px canvas.
   const CHUNK_COLS = 8;
   const CHUNK_ROWS = 8;
@@ -354,6 +354,7 @@
     'Cameras spot you instantly and call the cops. Intact cameras shorten the first response; backup waves are every 45 seconds.',
     'Cops shoot on sight. Each hit costs 1 health.',
     'Wave 5 brings a 15-HP SWAT van and four 15-HP SWAT officers.',
+    'Police cars and the SWAT van now stop 10 blocks ahead of you.',
     'Each SWAT officer fires 8 damage per second.',
     'Shoot the SWAT van with the SMG to destroy it and stun the whole squad.',
     'The police helicopter needs one continuous second of direct line of sight before its gatling can fire.',
@@ -8066,12 +8067,12 @@
     return clamp(base, 0, mapCols() - 1);
   }
 
-  function carParkingBlocked(col, strict, allowHouse = false) {
+  function carParkingBlocked(col, strict, allowHouse = false, ignoreCars = false) {
     if (col < 0 || col >= mapCols()) return true;
     if (player && player.cx === col) return true;
     if (!allowHouse && col >= currentLevel.houseLeft - 1 && col <= currentLevel.houseRight + 1) return true;
     if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
-    if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
+    if (!ignoreCars && policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
     if (currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed && cam.col === col)) return true;
     if (currentLevel.sensors && currentLevel.sensors.some((sensor) => !sensor.destroyed && sensor.col === col)) return true;
     if (strict) {
@@ -8086,68 +8087,45 @@
     return col >= 0 && col < mapCols() && !currentLevel.dug[GROUND_ROW][col];
   }
 
-  function chooseAtHouseParkingColumn() {
+  function carFrontDirection() {
     const { houseLeft, houseRight } = currentLevel;
-    const anchor = clamp(player.cx, houseLeft, houseRight);
-    const columns = [];
-    for (let col = houseLeft; col <= houseRight; col++) columns.push(col);
-    columns.sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor) || a - b);
-    for (const col of columns) {
-      if (carParkingSupportIntact(col) && !carParkingBlocked(col, false, true)) return col;
-    }
-    // If the footprint has no intact parking tile, stay as close to the house
-    // as possible on solid ground rather than dropping a car into a hole.
-    for (let d = 1; d <= 12; d++) {
-      for (const col of [houseLeft - d, houseRight + d]) {
-        if (col < 0 || col >= mapCols()) continue;
-        if (!carParkingSupportIntact(col) || carParkingBlocked(col, false)) continue;
-        return col;
-      }
-    }
-    for (const col of columns) {
-      if (!carParkingBlocked(col, false, true)) return col;
-    }
-    return anchor;
+    if (player.cx < houseLeft) return 1;
+    if (player.cx > houseRight) return -1;
+    if (player.facing === 'left') return -1;
+    if (player.facing === 'right') return 1;
+    return player.cx <= Math.floor((houseLeft + houseRight) / 2) ? 1 : -1;
   }
 
-  function chooseCarParkingColumn(wave) {
-    if (!player) return 0;
-    // Cars belong on the house side of the player. If the player is within
-    // 50 blocks of the nearest house edge, fall back to a column at the house.
-    const { houseLeft, houseRight } = currentLevel;
-    const leftOfHouse = player.cx < houseLeft;
-    const rightOfHouse = player.cx > houseRight;
-    const distanceToHouse = leftOfHouse
-      ? houseLeft - player.cx
-      : rightOfHouse
-        ? player.cx - houseRight
-        : 0;
-    if (distanceToHouse <= CAR_HOUSE_FALLBACK_DISTANCE) return chooseAtHouseParkingColumn();
+  function carStopColumnSafe(col, ignoreCars = false) {
+    if (col < 0 || col >= mapCols()) return false;
+    if (!carParkingSupportIntact(col)) return false;
+    return !carParkingBlocked(col, true, true, ignoreCars);
+  }
 
-    const dir = leftOfHouse ? 1 : -1;
-    const tier = Math.floor((wave - POLICE_CAR_FIRST_WAVE) / 2);
-    const minCol = dir > 0 ? player.cx + 1 : houseRight + 2;
-    const maxCol = dir > 0 ? houseLeft - 2 : player.cx - 1;
-    if (minCol > maxCol) return chooseAtHouseParkingColumn();
-    const base = clamp(player.cx + dir * (6 + tier * 4), minCol, maxCol);
-    const reach = Math.max(base - minCol, maxCol - base);
-    for (const strict of [true, false]) {
-      for (let d = 0; d <= reach; d++) {
-        const candidates = d === 0 ? [base] : [base + d, base - d];
-        for (const col of candidates) {
-          if (col < minCol || col > maxCol) continue;
-          if (!strict && !carParkingSupportIntact(col)) continue;
-          if (carParkingBlocked(col, strict)) continue;
-          return col;
-        }
+  function chooseCarParkingColumn() {
+    if (!player) return 0;
+    const dir = carFrontDirection();
+    // Aim for exactly 10 blocks ahead toward the house. Other vehicles may
+    // share the target (the wave's newest vehicle always gets the 10-block
+    // spot); if terrain, a camera/sensor, or an officer blocks it, move inward
+    // toward the player rather than sending the vehicle into a hole.
+    const desired = clamp(player.cx + dir * CAR_STOP_DISTANCE, 0, mapCols() - 1);
+    for (let d = 0; d < CAR_STOP_DISTANCE; d++) {
+      const col = desired - dir * d;
+      if (carStopColumnSafe(col, true)) return col;
+    }
+    // Keep the fallback on solid ground rather than ever targeting a hole.
+    for (let d = CAR_STOP_DISTANCE; d < mapCols(); d++) {
+      for (const col of [desired - dir * d, desired + dir * d]) {
+        if (carStopColumnSafe(col, true)) return col;
       }
     }
-    return base;
+    return desired;
   }
 
   function spawnPoliceCar(kind = 'police') {
     const swat = kind === 'swat';
-    const col = chooseCarParkingColumn(policeWave);
+    const col = chooseCarParkingColumn();
     const targetX = cellPX(col);
     const side = targetX < cellPX(player.cx) ? -1 : 1;
     const car = {
@@ -9058,6 +9036,11 @@
     for (const car of policeCars) {
       if (car.exploded) continue;
       if (car.arriving) {
+        // Keep the stop point at the player's current 10-block-ahead column,
+        // even if the player moves or digs while the vehicle is on its way in.
+        const col = chooseCarParkingColumn();
+        car.col = col;
+        car.targetX = cellPX(col);
         const dx = car.targetX - car.x;
         const step = car.speed * dt;
         if (Math.abs(dx) <= step) {
@@ -10500,6 +10483,7 @@
             copChargeFuse: COP_CHARGE_FUSE,
             copChargeCooldown: COP_CHARGE_COOLDOWN,
             carSummonInterval: POLICE_CAR_SUMMON_INTERVAL,
+            carStopDistance: CAR_STOP_DISTANCE,
             heliGunDeploy: HELI_GUN_DEPLOY_TIME,
             heliGunSpinup: HELI_GUN_SPINUP_TIME,
             goldCoinValue: GOLD_COIN_VALUE,
