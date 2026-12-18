@@ -353,10 +353,10 @@
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
     'Cameras spot you instantly and call the cops. Intact cameras shorten the first response; backup waves are every 45 seconds.',
     'Cops shoot on sight. Each hit costs 1 health.',
-    'Wave 5 brings a 15-HP SWAT van and four 15-HP SWAT officers.',
-    'Police cars and the SWAT van now stop 10 blocks ahead of you.',
+    'Wave 5 brings a 15-HP S.W.E.T. van and four 15-HP SWAT officers.',
+    'Police cars and the S.W.E.T. van now stop 10 blocks ahead of you.',
     'Each SWAT officer fires 8 damage per second.',
-    'Shoot the SWAT van with the SMG to destroy it and stun the whole squad.',
+    'Shoot the S.W.E.T. van with the SMG to destroy it and stun the whole squad.',
     'The police helicopter needs one continuous second of direct line of sight before its gatling can fire.',
     'The helicopter sprays 75 rounds per second, but each round has only a 15% chance to hit you; the rest land beside you.',
     'Level 4+ introduces water pipes and buried ground sensors. Sensors watch the lower half; cameras watch the upper half.',
@@ -7697,7 +7697,7 @@
     const py = car.y - 18;
     if (car.hp > 0) {
       sparkBurst(px, py, '#ffe7b0', 3);
-      addFloater(`SWAT VAN ${car.hp}/${car.maxHp}`, px, py - 34, '#d7e9ff', 13, 0.75);
+      addFloater(`S.W.E.T. VAN ${car.hp}/${car.maxHp}`, px, py - 34, '#d7e9ff', 13, 0.75);
       return;
     }
     explodePoliceCar(car);
@@ -8174,7 +8174,7 @@
       makeCop(col, 0.25 + i * 0.12, true);
     }
     addFloater('SWAT DEPLOY!', car.x, car.y - 56, '#d7e9ff', 15, 1.1);
-    showToast('SWAT van deployed — four SWAT officers are moving in!', 2600);
+    showToast('S.W.E.T. van deployed — four SWAT officers are moving in!', 2600);
     return SWAT_OFFICER_COUNT;
   }
 
@@ -8606,7 +8606,7 @@
       : null;
     sfx.police();
     const carText = car
-      ? (car.kind === 'swat' ? ' A SWAT van is pulling up.' : ' A police car is pulling up.')
+      ? (car.kind === 'swat' ? ' A S.W.E.T. van is pulling up.' : ' A police car is pulling up.')
       : '';
     showToast(`Police wave ${policeWave} — ${policeUnits.length} officers.${carText}`, 2400);
   }
@@ -9023,8 +9023,8 @@
     policeStunTimer = Math.max(policeStunTimer, POLICE_CAR_STUN_TIME);
     if (car.kind === 'swat') {
       car.hp = 0;
-      addFloater('SWAT VAN DOWN!', px, py - 38, '#d7e9ff', 16, 1.2);
-      showToast('SWAT van destroyed — all officers stunned for 2 seconds!', 2500);
+      addFloater('S.W.E.T. VAN DOWN!', px, py - 38, '#d7e9ff', 16, 1.2);
+      showToast('S.W.E.T. van destroyed — all officers stunned for 2 seconds!', 2500);
     } else {
       addFloater('CAR DOWN!', px, py - 38, '#ffe08a', 15, 1.1);
       showToast('Police car exploded — all officers stunned for 2 seconds!', 2300);
@@ -9930,22 +9930,6 @@
     ctx.stroke();
     ctx.fillStyle = 'rgba(112, 160, 210, 0.18)';
     ctx.fillRect(-40, -37, 80, 3);
-    ctx.fillStyle = '#e8eef5';
-    ctx.fillRect(-17, -33, 34, 5.5);
-    ctx.fillStyle = '#0e1b2b';
-    ctx.font = `900 8px ${FONT_BODY}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('S.W.A.T.', 0, -30.4);
-    ctx.fillStyle = '#384b62';
-    ctx.fillRect(-31, -23, 16, 10);
-    ctx.fillStyle = '#0a111b';
-    ctx.fillRect(-31, -23, 16, 3);
-    ctx.fillStyle = '#a9dfff';
-    ctx.font = `800 6px ${FONT_BODY}`;
-    ctx.fillText('SWAT', 0, -15);
-    ctx.fillStyle = 'rgba(127, 192, 255, 0.75)';
-    ctx.fillRect(-39, -7, 78, 2.1);
 
     // Sliding side door and armor seam.
     ctx.strokeStyle = 'rgba(6, 12, 20, 0.8)';
@@ -9958,6 +9942,22 @@
     ctx.beginPath();
     ctx.arc(13, -14, 1.25, 0, Math.PI * 2);
     ctx.fill();
+
+    // Big S.W.E.T. side marking.
+    fillRoundRect(ctx, -38, -28, 68, 22, 4, '#e4edf6');
+    ctx.strokeStyle = '#0a1421';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, -38, -28, 68, 22, 4);
+    ctx.stroke();
+    ctx.fillStyle = '#0a1728';
+    ctx.font = `900 17px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('S.W.E.T.', -4, -16.5);
+    ctx.fillStyle = '#e2b54b';
+    ctx.fillRect(-30, -9.5, 52, 1.8);
+    ctx.fillStyle = 'rgba(127, 192, 255, 0.75)';
+    ctx.fillRect(-39, -7, 78, 2.1);
 
     // Windshield and headlights.
     ctx.fillStyle = '#9cd4f4';
@@ -10000,7 +10000,7 @@
     ctx.font = `800 6px ${FONT_BODY}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`SWAT VAN ${Math.ceil(hp)}/${maxHp}`, 0, -68);
+    ctx.fillText(`S.W.E.T. VAN ${Math.ceil(hp)}/${maxHp}`, 0, -68);
     ctx.restore();
   }
 
