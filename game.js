@@ -174,6 +174,15 @@
   const COP_CHARGE_REACH = 10;
   const COP_CHARGE_FUSE = 0.85;
   const COP_CHARGE_COOLDOWN = 4;
+  // Wave 5 is the SWAT wave: a 15-HP van deploys four 15-HP SWAT officers.
+  // Each SWAT officer fires eight 1-damage rounds per second (8 DPS).
+  const SWAT_WAVE = 5;
+  const SWAT_OFFICER_COUNT = 4;
+  const SWAT_OFFICER_HP = 15;
+  const SWAT_OFFICER_DPS = 8;
+  const SWAT_SHOT_INTERVAL = 1 / SWAT_OFFICER_DPS;
+  const SWAT_VAN_HP = 15;
+  const SWAT_VAN_HIT_RADIUS = TILE * 1.2;
   const HELI_FOLLOW_RATE = 6;
   // The chopper sits slightly right of the player. Its turret rests at a
   // 45-degree down-left angle and can swivel 15 degrees either way.
@@ -344,6 +353,9 @@
     'Blast zones reach further than they look. Follow the red tiles and step off the edge before the fuse blows.',
     'Cameras spot you instantly and call the cops. Intact cameras shorten the first response; backup waves are every 45 seconds.',
     'Cops shoot on sight. Each hit costs 1 health.',
+    'Wave 5 brings a 15-HP SWAT van and four 15-HP SWAT officers.',
+    'Each SWAT officer fires 8 damage per second.',
+    'Shoot the SWAT van with the SMG to destroy it and stun the whole squad.',
     'The police helicopter needs one continuous second of direct line of sight before its gatling can fire.',
     'The helicopter sprays 75 rounds per second, but each round has only a 15% chance to hit you; the rest land beside you.',
     'Level 4+ introduces water pipes and buried ground sensors. Sensors watch the lower half; cameras watch the upper half.',
@@ -7646,9 +7658,14 @@
       if (!mech.alive) continue;
       consider('mecha', mech, cellPX(mech.x + 1), cellPX(mech.y + 1), SMG_HIT_RADIUS + TILE);
     }
+    for (const car of policeCars) {
+      if (!car || car.exploded || car.kind !== 'swat' || !(car.hp > 0)) continue;
+      consider('car', car, car.x, car.y - 16, SWAT_VAN_HIT_RADIUS);
+    }
     return {
       cop: best && best.kind === 'cop' ? best.target : null,
       mecha: best && best.kind === 'mecha' ? best.target : null,
+      car: best && best.kind === 'car' ? best.target : null,
       t: best ? best.t : ray.endDist,
       endX: best ? best.x : originX + ray.dirX * ray.endDist,
       endY: best ? best.y : originY + ray.dirY * ray.endDist,
@@ -7667,9 +7684,22 @@
       return;
     }
     policeUnits = policeUnits.filter((unit) => unit !== cop);
-    addFloater('COP DOWN', px, py - 28, '#ffd166', 15, 1.0);
+    addFloater(cop.swat ? 'SWAT DOWN' : 'COP DOWN', px, py - 28, '#ffd166', 15, 1.0);
     sparkBurst(px, py, '#ffd166', 8);
     updatePoliceHud();
+  }
+
+  function damageSwatVan(car) {
+    if (!car || car.kind !== 'swat' || car.exploded || !(car.hp > 0)) return;
+    car.hp = Math.max(0, car.hp - SMG_DAMAGE);
+    const px = car.x;
+    const py = car.y - 18;
+    if (car.hp > 0) {
+      sparkBurst(px, py, '#ffe7b0', 3);
+      addFloater(`SWAT VAN ${car.hp}/${car.maxHp}`, px, py - 34, '#d7e9ff', 13, 0.75);
+      return;
+    }
+    explodePoliceCar(car);
   }
 
   function smgTipText() {
@@ -7739,6 +7769,7 @@
     sfx.smg();
     if (hit.cop) damageCop(hit.cop);
     else if (hit.mecha) damageMechaUnit(hit.mecha);
+    else if (hit.car) damageSwatVan(hit.car);
     if (smgAmmo === 0) {
       showToast('SMG empty — press 1 to unequip, then mine blocks to reload it.', 2100);
     }
@@ -7945,7 +7976,7 @@
     }
   }
 
-  function makeCop(col, moveTimer) {
+  function makeCop(col, moveTimer, swat = false) {
     const x = clamp(Math.round(col), 0, mapCols() - 1);
     currentLevel.dug[GROUND_ROW][x] = true;
     invalidateTerrain(x, GROUND_ROW);
@@ -7953,7 +7984,11 @@
       id: nextCopId++,
       x,
       y: GROUND_ROW,
-      hp: COP_MAX_HEALTH,
+      hp: swat ? SWAT_OFFICER_HP : COP_MAX_HEALTH,
+      maxHp: swat ? SWAT_OFFICER_HP : COP_MAX_HEALTH,
+      swat: !!swat,
+      fireInterval: swat ? SWAT_SHOT_INTERVAL : COP_SHOT_INTERVAL,
+      aimDelay: COP_SHOT_DELAY,
       moveTimer,
       shootTimer: 0,
       sightTime: 0,
@@ -8110,12 +8145,14 @@
     return base;
   }
 
-  function spawnPoliceCar() {
+  function spawnPoliceCar(kind = 'police') {
+    const swat = kind === 'swat';
     const col = chooseCarParkingColumn(policeWave);
     const targetX = cellPX(col);
     const side = targetX < cellPX(player.cx) ? -1 : 1;
     const car = {
       id: nextCarId++,
+      kind: swat ? 'swat' : 'police',
       x: targetX + side * CAR_APPROACH_DISTANCE,
       y: SKY_H,
       baseY: SKY_H,
@@ -8125,6 +8162,9 @@
       speed: CAR_DRIVE_SPEED,
       vy: 0,
       exploded: false,
+      hp: swat ? SWAT_VAN_HP : null,
+      maxHp: swat ? SWAT_VAN_HP : null,
+      swatSpawned: false,
       summonTimer: POLICE_CAR_SUMMON_INTERVAL,
       summoned: 0,
     };
@@ -8146,6 +8186,18 @@
     const col = chooseCarSummonColumn(car);
     makeCop(col, 0.35);
     car.summoned++;
+  }
+
+  function summonSwatSquad(car) {
+    if (!car || car.kind !== 'swat' || car.swatSpawned) return 0;
+    car.swatSpawned = true;
+    for (let i = 0; i < SWAT_OFFICER_COUNT; i++) {
+      const col = chooseCarSummonColumn(car);
+      makeCop(col, 0.25 + i * 0.12, true);
+    }
+    addFloater('SWAT DEPLOY!', car.x, car.y - 56, '#d7e9ff', 15, 1.1);
+    showToast('SWAT van deployed — four SWAT officers are moving in!', 2600);
+    return SWAT_OFFICER_COUNT;
   }
 
   function walkerMineCell(x, y) {
@@ -8571,9 +8623,13 @@
     }
     policeWaveTimer = POLICE_WAVE_INTERVAL;
     makeCop(chooseCopSpawnColumn(policeWave), 0.35 + (policeWave % 3) * 0.1);
-    const car = policeWave >= POLICE_CAR_FIRST_WAVE ? spawnPoliceCar() : null;
+    const car = policeWave >= POLICE_CAR_FIRST_WAVE
+      ? spawnPoliceCar(policeWave === SWAT_WAVE ? 'swat' : 'police')
+      : null;
     sfx.police();
-    const carText = car ? ' A police car is pulling up.' : '';
+    const carText = car
+      ? (car.kind === 'swat' ? ' A SWAT van is pulling up.' : ' A police car is pulling up.')
+      : '';
     showToast(`Police wave ${policeWave} — ${policeUnits.length} officers.${carText}`, 2400);
   }
 
@@ -8812,8 +8868,9 @@
     const speed = officerSpeedBuff();
     for (const cop of policeUnits) {
       cop.chargeCooldown = Math.max(0, cop.chargeCooldown - dt);
-      cop.shootTimer = Math.max(0, cop.shootTimer - dt);
+      cop.shootTimer -= dt;
       if (cop.plantTimer > 0) {
+        if (cop.shootTimer < 0) cop.shootTimer = 0;
         cop.plantTimer = Math.max(0, cop.plantTimer - dt);
         cop.sight = false;
         cop.sightTime = 0;
@@ -8826,18 +8883,31 @@
       if (sight) {
         cop.sightTime += dt;
         cop.firing = true;
-        if (cop.sightTime >= COP_SHOT_DELAY && cop.shootTimer <= 0) {
-          cop.shootTimer = COP_SHOT_INTERVAL;
-          cop.shotsFired++;
-          firePoliceShot(cellPX(cop.x), cellPX(cop.y) - 4);
+        const aimDelay = cop.aimDelay || COP_SHOT_DELAY;
+        const fireInterval = cop.fireInterval || COP_SHOT_INTERVAL;
+        if (cop.sightTime >= aimDelay) {
+          // Carry the leftover timer so rapid SWAT fire stays at its intended
+          // shots-per-second even when the frame time is not an exact multiple
+          // of the 0.125-second interval.
+          let shots = 0;
+          while (cop.shootTimer <= 0 && shots < 4) {
+            cop.shootTimer += fireInterval;
+            cop.shotsFired++;
+            firePoliceShot(cellPX(cop.x), cellPX(cop.y) - 4);
+            shots++;
+            if (state !== 'playing' && state !== 'fuse') break;
+          }
+        } else if (cop.shootTimer < 0) {
+          cop.shootTimer = 0;
         }
       } else {
         cop.firing = false;
         cop.sightTime = 0;
+        if (cop.shootTimer < 0) cop.shootTimer = 0;
         cop.moveTimer -= dt * speed;
         if (cop.moveTimer <= 0) {
           const next = copNextStep(cop);
-          if (next && next.horizontal && !currentLevel.dug[next.y][next.x] && cop.chargeCooldown <= 0) {
+          if (next && next.horizontal && !cop.swat && !currentLevel.dug[next.y][next.x] && cop.chargeCooldown <= 0) {
             cop.plantTimer = COP_CHARGE_FUSE;
             cop.plantDir = Math.sign(next.x - cop.x) || 1;
             cop.sight = false;
@@ -8973,8 +9043,14 @@
       flash = Math.max(flash, 0.16);
     }
     policeStunTimer = Math.max(policeStunTimer, POLICE_CAR_STUN_TIME);
-    addFloater('CAR DOWN!', px, py - 38, '#ffe08a', 15, 1.1);
-    showToast('Police car exploded — all officers stunned for 2 seconds!', 2300);
+    if (car.kind === 'swat') {
+      car.hp = 0;
+      addFloater('SWAT VAN DOWN!', px, py - 38, '#d7e9ff', 16, 1.2);
+      showToast('SWAT van destroyed — all officers stunned for 2 seconds!', 2500);
+    } else {
+      addFloater('CAR DOWN!', px, py - 38, '#ffe08a', 15, 1.1);
+      showToast('Police car exploded — all officers stunned for 2 seconds!', 2300);
+    }
   }
 
   function updatePoliceCars(dt) {
@@ -8987,6 +9063,7 @@
         if (Math.abs(dx) <= step) {
           car.x = car.targetX;
           car.arriving = false;
+          if (car.kind === 'swat') summonSwatSquad(car);
         } else {
           car.x += Math.sign(dx) * step;
         }
@@ -8996,10 +9073,14 @@
       const supported = supportRow < ROWS && !currentLevel.dug[supportRow][car.col];
       if (supported) {
         car.vy = 0;
-        car.summonTimer -= dt;
-        if (car.summonTimer <= 0) {
-          car.summonTimer += POLICE_CAR_SUMMON_INTERVAL;
-          summonCopFromCar(car);
+        // The SWAT van deploys its four officers once on arrival; it does not
+        // keep summoning regular patrol officers like a parked patrol car.
+        if (car.kind !== 'swat') {
+          car.summonTimer -= dt;
+          if (car.summonTimer <= 0) {
+            car.summonTimer += POLICE_CAR_SUMMON_INTERVAL;
+            summonCopFromCar(car);
+          }
         }
         continue;
       }
@@ -9575,7 +9656,129 @@
     for (let i = 0; i < extraHelis.length; i++) drawHelicopterUnit(t, extraHelis[i], i + 1);
   }
 
+  function drawSwatCop(cop, t) {
+    const px = cellPX(cop.x);
+    const py = cellPX(cop.y) + 4;
+    const face = player && player.cx < cop.x ? -1 : 1;
+    const bob = Math.sin(t * 3 + cop.id * 1.7) * 0.4;
+    ctx.save();
+    ctx.translate(px, py);
+
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(0, 11.5, 11.5, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Armored legs and boots.
+    ctx.fillStyle = '#111a27';
+    ctx.fillRect(-5.8, 2.6, 4.7, 8.8);
+    ctx.fillRect(1.1, 2.6, 4.7, 8.8);
+    ctx.fillStyle = '#070c13';
+    ctx.fillRect(-6.8, 10.4, 6.2, 2.8);
+    ctx.fillRect(0.8, 10.4, 6.2, 2.8);
+    ctx.fillStyle = '#32455d';
+    ctx.fillRect(-5.6, 5.5, 4.3, 1.7);
+    ctx.fillRect(1.3, 5.5, 4.3, 1.7);
+
+    // Heavy vest and shoulder armor.
+    const vest = ctx.createLinearGradient(-9, -9, 9, 7);
+    vest.addColorStop(0, '#2d3d52');
+    vest.addColorStop(0.55, '#172433');
+    vest.addColorStop(1, '#0c131d');
+    fillRoundRect(ctx, -8.5, -8.8 + bob, 17, 12.6, 4, vest);
+    ctx.strokeStyle = '#060b12';
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, -8.5, -8.8 + bob, 17, 12.6, 4);
+    ctx.stroke();
+    fillRoundRect(ctx, -11.5, -6.6 + bob, 5.2, 8.3, 2.5, '#1b2a3c');
+    fillRoundRect(ctx, 6.3, -6.6 + bob, 5.2, 8.3, 2.5, '#1b2a3c');
+    ctx.fillStyle = '#0b131e';
+    ctx.fillRect(-8.5, 1.9 + bob, 17, 2.4);
+    ctx.fillStyle = '#e7bd5d';
+    ctx.font = `900 3.7px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SWAT', 0, -3.2 + bob);
+    ctx.fillStyle = 'rgba(183, 224, 255, 0.72)';
+    ctx.fillRect(-5.5, -7.8 + bob, 3, 1.5);
+
+    // Helmeted head with goggles.
+    ctx.fillStyle = '#d9a07b';
+    ctx.strokeStyle = '#2d1b12';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, -13.4 + bob, 5.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    const helm = ctx.createLinearGradient(-7, -21, 7, -12);
+    helm.addColorStop(0, '#34485f');
+    helm.addColorStop(1, '#0c141e');
+    ctx.fillStyle = helm;
+    ctx.beginPath();
+    ctx.arc(0, -15.3 + bob, 6.4, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.lineTo(6.4, -14.3 + bob);
+    ctx.lineTo(-6.4, -14.3 + bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#050a10';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#0a1018';
+    fillRoundRect(ctx, -5.2, -14.8 + bob, 10.4, 3.1, 1.4, '#0a1018');
+    ctx.fillStyle = 'rgba(122, 206, 255, 0.78)';
+    ctx.fillRect(-4.3, -14.3 + bob, 3.6, 1.2);
+    ctx.fillRect(0.8, -14.3 + bob, 3.6, 1.2);
+    ctx.fillStyle = '#182534';
+    ctx.fillRect(-6.1, -17.2 + bob, 12.2, 2.1);
+    ctx.fillStyle = '#a67c58';
+    ctx.fillRect(-2.8, -11.4 + bob, 5.6, 2);
+    ctx.fillStyle = '#4f2f27';
+    ctx.fillRect(-2.2, -9.9 + bob, 4.4, 1.1);
+
+    // Rifle when the officer has a firing line.
+    if (cop.sight) {
+      ctx.save();
+      ctx.scale(face, 1);
+      ctx.fillStyle = '#080d13';
+      fillRoundRect(ctx, 3, -4.2 + bob, 21, 3.1, 1.2, '#080d13');
+      ctx.strokeStyle = '#05090e';
+      ctx.lineWidth = 1;
+      roundRectPath(ctx, 3, -4.2 + bob, 21, 3.1, 1.2);
+      ctx.stroke();
+      ctx.fillStyle = '#33485f';
+      ctx.fillRect(8.2, -5.7 + bob, 8.2, 1.5);
+      ctx.fillStyle = '#0b1119';
+      ctx.fillRect(3.5, -2.7 + bob, 4.2, 3.1);
+      ctx.fillStyle = '#536c84';
+      ctx.fillRect(21, -4.7 + bob, 4.4, 1.3);
+      ctx.restore();
+    }
+
+    if (policeStunTimer > 0) {
+      ctx.save();
+      ctx.fillStyle = '#ffe36e';
+      for (let i = 0; i < 3; i++) {
+        const a = t * 6 + cop.id + i * (Math.PI * 2 / 3);
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 8, -27 + Math.sin(a) * 3, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (cop.hp < cop.maxHp) {
+      const ratio = clamp(cop.hp / cop.maxHp, 0, 1);
+      fillRoundRect(ctx, -13, -34, 26, 4.4, 2, 'rgba(7, 12, 20, 0.86)');
+      fillRoundRect(ctx, -11.4, -32.6, 22.8 * ratio, 2, 1, '#ff5d45');
+    }
+    ctx.restore();
+  }
+
   function drawCop(cop, t) {
+    if (cop.swat) {
+      drawSwatCop(cop, t);
+      return;
+    }
     const px = cellPX(cop.x);
     const py = cellPX(cop.y) + 4;
     const face = player && player.cx < cop.x ? -1 : 1;
@@ -9708,16 +9911,122 @@
       ctx.restore();
     }
 
-    if (cop.hp < COP_MAX_HEALTH) {
-      const ratio = clamp(cop.hp / COP_MAX_HEALTH, 0, 1);
+    const copMaxHp = cop.maxHp || COP_MAX_HEALTH;
+    if (cop.hp < copMaxHp) {
+      const ratio = clamp(cop.hp / copMaxHp, 0, 1);
       fillRoundRect(ctx, -12, -32, 24, 4.2, 2, 'rgba(7, 12, 20, 0.82)');
       fillRoundRect(ctx, -10.6, -30.8, 21.2 * ratio, 1.9, 0.95, '#ff5d45');
     }
     ctx.restore();
   }
 
+  function drawSwatVan(car, t) {
+    if (!car || car.exploded) return;
+    if (car.x < camX - 100 || car.x > camX + VIEW_W + 100) return;
+    const blink = Math.floor(t * 7) % 2;
+    const maxHp = car.maxHp || SWAT_VAN_HP;
+    const hp = car.hp === null || car.hp === undefined ? maxHp : car.hp;
+    const ratio = clamp(hp / maxHp, 0, 1);
+    ctx.save();
+    ctx.translate(car.x, car.y);
+
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 42, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Boxy armored van.
+    const body = ctx.createLinearGradient(0, -44, 0, -3);
+    body.addColorStop(0, '#34475f');
+    body.addColorStop(0.42, '#1c2c3f');
+    body.addColorStop(1, '#0e1825');
+    fillRoundRect(ctx, -43, -40, 86, 37, 7, body);
+    ctx.strokeStyle = '#060c14';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, -43, -40, 86, 37, 7);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(112, 160, 210, 0.18)';
+    ctx.fillRect(-40, -37, 80, 3);
+    ctx.fillStyle = '#e8eef5';
+    ctx.fillRect(-17, -33, 34, 5.5);
+    ctx.fillStyle = '#0e1b2b';
+    ctx.font = `900 8px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('S.W.A.T.', 0, -30.4);
+    ctx.fillStyle = '#384b62';
+    ctx.fillRect(-31, -23, 16, 10);
+    ctx.fillStyle = '#0a111b';
+    ctx.fillRect(-31, -23, 16, 3);
+    ctx.fillStyle = '#a9dfff';
+    ctx.font = `800 6px ${FONT_BODY}`;
+    ctx.fillText('SWAT', 0, -15);
+    ctx.fillStyle = 'rgba(127, 192, 255, 0.75)';
+    ctx.fillRect(-39, -7, 78, 2.1);
+
+    // Sliding side door and armor seam.
+    ctx.strokeStyle = 'rgba(6, 12, 20, 0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(17, -34);
+    ctx.lineTo(17, -4);
+    ctx.stroke();
+    ctx.fillStyle = '#0a111b';
+    ctx.beginPath();
+    ctx.arc(13, -14, 1.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Windshield and headlights.
+    ctx.fillStyle = '#9cd4f4';
+    ctx.beginPath();
+    ctx.moveTo(33, -31);
+    ctx.lineTo(41, -31);
+    ctx.lineTo(45, -12);
+    ctx.lineTo(31, -12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffd77a';
+    ctx.beginPath();
+    ctx.arc(42, -7, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Roof lightbar.
+    ctx.fillStyle = '#0b131e';
+    ctx.fillRect(-15, -46, 30, 3.6);
+    ctx.fillStyle = blink === 0 ? '#ff5544' : '#77201a';
+    ctx.fillRect(-14, -45.4, 13, 2.6);
+    ctx.fillStyle = blink === 0 ? '#1d4ea4' : '#74c8ff';
+    ctx.fillRect(1, -45.4, 13, 2.6);
+
+    // Wheels.
+    for (const wx of [-27, 27]) {
+      ctx.fillStyle = '#070c13';
+      ctx.beginPath();
+      ctx.arc(wx, -3, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4f5d70';
+      ctx.beginPath();
+      ctx.arc(wx, -3, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 15-HP van bar above the lightbar.
+    fillRoundRect(ctx, -30, -61, 60, 6.6, 3, 'rgba(5, 10, 17, 0.88)');
+    fillRoundRect(ctx, -28.4, -59.6, 56.8 * ratio, 3.8, 1.9, ratio > 0.35 ? '#78d7ff' : '#ff6254');
+    ctx.fillStyle = '#d5e7f8';
+    ctx.font = `800 6px ${FONT_BODY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`SWAT VAN ${Math.ceil(hp)}/${maxHp}`, 0, -68);
+    ctx.restore();
+  }
+
   function drawPoliceCar(car, t) {
     if (!car || car.exploded) return;
+    if (car.kind === 'swat') {
+      drawSwatVan(car, t);
+      return;
+    }
     if (car.x < camX - 80 || car.x > camX + VIEW_W + 80) return;
     const blink = Math.floor(t * 7) % 2;
     ctx.save();
@@ -10200,6 +10509,12 @@
             policeDelay: POLICE_DELAY,
             policeWaveInterval: POLICE_WAVE_INTERVAL,
             copMaxHealth: COP_MAX_HEALTH,
+            swatWave: SWAT_WAVE,
+            swatOfficerCount: SWAT_OFFICER_COUNT,
+            swatOfficerHp: SWAT_OFFICER_HP,
+            swatOfficerDps: SWAT_OFFICER_DPS,
+            swatShotInterval: SWAT_SHOT_INTERVAL,
+            swatVanHp: SWAT_VAN_HP,
             smgCooldown: SMG_COOLDOWN,
             smgDamage: SMG_DAMAGE,
             smgMagSize: SMG_MAG_SIZE,
@@ -10454,7 +10769,10 @@
               x: cop.x,
               y: cop.y,
               hp: cop.hp,
-              maxHp: COP_MAX_HEALTH,
+              maxHp: cop.maxHp,
+              swat: !!cop.swat,
+              fireInterval: cop.fireInterval,
+              aimDelay: cop.aimDelay,
               moveTimer: cop.moveTimer,
               sight: cop.sight,
               firing: cop.firing,
@@ -10466,6 +10784,10 @@
             })),
             cars: policeCars.map((car) => ({
               id: car.id,
+              kind: car.kind,
+              hp: car.hp,
+              maxHp: car.maxHp,
+              swatSpawned: !!car.swatSpawned,
               x: car.x,
               y: car.y,
               targetX: car.targetX,
@@ -10477,6 +10799,7 @@
               summonTimer: car.summonTimer,
               summoned: car.summoned,
             })),
+            swatOfficers: policeUnits.filter((cop) => cop.swat).length,
             heli: heli ? {
               x: heli.x,
               y: heli.y,
@@ -10542,6 +10865,21 @@
       setCarSummonTimer(seconds, index = 0) {
         const car = policeCars[index];
         if (car && Number.isFinite(Number(seconds))) car.summonTimer = Math.max(0, Number(seconds));
+      },
+      spawnSwatOfficer(col = null) {
+        if (!currentLevel || !player) return null;
+        const x = Number.isFinite(Number(col))
+          ? Math.round(Number(col))
+          : clamp(player.cx + 4, 0, mapCols() - 1);
+        return makeCop(x, 0.25, true).id;
+      },
+      hitSwatVan(index = 0, amount = 1) {
+        const vans = policeCars.filter((car) => car.kind === 'swat' && !car.exploded);
+        const car = vans[index];
+        if (!car) return null;
+        const hits = Math.max(1, Math.round(Number(amount) || 1));
+        for (let i = 0; i < hits && car.hp > 0; i++) damageSwatVan(car);
+        return car.hp;
       },
       advanceFinalEvent(seconds) {
         if (!finalEvent || !Number.isFinite(Number(seconds))) return false;
