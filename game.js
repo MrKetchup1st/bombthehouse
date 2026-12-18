@@ -8173,7 +8173,6 @@
       const col = chooseCarSummonColumn(car);
       makeCop(col, 0.25 + i * 0.12, true);
     }
-    addFloater('SWAT DEPLOY!', car.x, car.y - 56, '#d7e9ff', 15, 1.1);
     showToast('S.W.E.T. van deployed — four SWAT officers are moving in!', 2600);
     return SWAT_OFFICER_COUNT;
   }
