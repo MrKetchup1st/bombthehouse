@@ -108,7 +108,7 @@
   const DUNGEON_SHOVEL_RANGE = TILE * 1.5;
   const DUNGEON_SHOVEL_HALF_ANGLE = (7.5 * Math.PI) / 180;
   const DUNGEON_SHOVEL_COOLDOWN = 0.38;
-  const DUNGEON_SHOVEL_DAMAGE = 4;
+  const DUNGEON_SHOVEL_DAMAGE = 1;
   const DUNGEON_SHOVEL_STUN = 2.0;
   const DUNGEON_SMG_COOLDOWN = 0.3;
   const DUNGEON_SMG_DAMAGE = 2;
@@ -172,6 +172,13 @@
   const SMG_TRACER_COLOR = '#fff36a';
   const SMG_MAG_SIZE = 14;
   const SMG_RELOAD_BLOCKS = 25;
+  // House shovel: melee weapon and digging implement. Digging is gated behind
+  // the attack button; holding attack + a direction digs at the normal pace.
+  const HOUSE_SHOVEL_RANGE = TILE * 1.5;
+  const HOUSE_SHOVEL_HALF_ANGLE = (30 * Math.PI) / 180;
+  const HOUSE_SHOVEL_COOLDOWN = DIG_TIME;
+  const HOUSE_SHOVEL_SWING_TIME = 0.17;
+  const HOUSE_SHOVEL_DAMAGE = 1;
   const COP_SIGHT_RANGE = 9;
   const COP_DIG_TIME = 0.24;
   const COP_WALK_TIME = 0.12;
@@ -348,7 +355,9 @@
   ];
 
   const TIPS = [
-    'Rocks take five mining ticks to crack. Keep pushing into one to break it.',
+    'Rocks take five shovel hits to crack.',
+    'Hold the attack button to dig; moving alone only follows open tunnel.',
+    'The shovel deals 1 damage and digs the dirt, rock, or pipe it reaches.',
     'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
     'Gold is worth 1 coin and diamonds 2 coins when the house falls.',
     'Every successful demolition adds 5 bonus coins to your bank.',
@@ -381,7 +390,7 @@
     'You can dig 10 blocks behind the start, away from the house.',
     'From house 6, the hidden 2x2 door is at the far end of that back area, in the bottom rows.',
     'Dig a hidden door out and press Space to enter the secret dungeon.',
-    'Without the SMG, the dungeon shovel stuns every cop in a 15-degree, 1.5-block cone.',
+    'The dungeon shovel deals 1 damage and stuns every cop in a 15-degree, 1.5-block cone.',
     'Beat the mecha at the end of the dungeon to return to the house.',
     'Wave 10 is the last wave except on level 12, which goes to wave 20.',
     'Wave 10 brings a bomber with a map-wide 50-damage bomb.',
@@ -2871,7 +2880,7 @@
     const dx = facing === 'left' ? -1 : facing === 'right' ? 1 : 0;
     const dy = facing === 'up' ? -1 : facing === 'down' ? 1 : 0;
     const moving = player.moving;
-    const digging = moving && player.digStep;
+    const digging = (moving && player.digStep) || houseShovelSwing > 0;
     const bob = moving ? -Math.abs(Math.sin(t * 23)) * 1.4 : Math.sin(t * 2.6) * 0.55;
     const jitter = state === 'fuse' && !fuseSafe ? Math.sin(t * 46) * 0.6 : 0;
     const step = moving ? Math.sin(t * 26 + player.stepParity * 1.6) * 2.1 : 0;
@@ -3673,7 +3682,7 @@
     if (dom.touchNote) {
       dom.touchNote.textContent = active
         ? 'Move with the arrows. Tap or hold the dungeon to use your weapon.'
-        : 'Hold an arrow to dig. Plant on a weak spot.';
+        : 'Hold the playfield to attack. Hold attack + an arrow to dig. Plant on a weak spot.';
     }
     if (dom.touchBomb) dom.touchBomb.setAttribute('aria-label', active ? 'Attack' : 'Plant charge');
   }
@@ -5937,6 +5946,12 @@
   let smgAmmo = SMG_MAG_SIZE;
   let smgMinedSinceReload = 0;
   let smgActive = false;
+  let houseShovelHeld = false;
+  let houseShovelPointerId = null;
+  let houseShovelAim = null;
+  let houseShovelCooldown = 0;
+  let houseShovelSwing = 0;
+  let houseShovelAngle = 0;
   let dirtyWaterBlocks = 0;
   let playerShots = [];
   let visualTime = 0;
@@ -6255,6 +6270,12 @@
     smgAmmo = SMG_MAG_SIZE;
     smgMinedSinceReload = 0;
     smgActive = false;
+    houseShovelHeld = false;
+    houseShovelPointerId = null;
+    houseShovelAim = null;
+    houseShovelCooldown = 0;
+    houseShovelSwing = 0;
+    houseShovelAngle = 0;
     dirtyWaterBlocks = 0;
     policeHurtFxCooldown = 0;
     shake = 0;
@@ -6284,6 +6305,11 @@
     }
     smgHeld = false;
     smgPointerId = null;
+    if (houseShovelHeld && dom.game && houseShovelPointerId !== null) {
+      try { dom.game.releasePointerCapture(houseShovelPointerId); } catch (err) { /* ignore */ }
+    }
+    houseShovelHeld = false;
+    houseShovelPointerId = null;
     if (dungeon && dungeon.pointerHeld && dom.game && dungeon.pointerId !== null) {
       try { dom.game.releasePointerCapture(dungeon.pointerId); } catch (err) { /* ignore */ }
     }
@@ -6486,7 +6512,7 @@
   function menuHTML() {
     const no = currentLevel ? pad3(currentLevel.number) : '001';
     const smgHint = selectedAbilityId === 'smg' && smgUnlocked
-      ? ' · <kbd>Mouse</kbd> aim &amp; hold to fire · in-run <kbd>1</kbd> equips/unequips SMG'
+      ? ' · <kbd>Mouse</kbd> aim &amp; hold to shovel/fire · in-run <kbd>1</kbd> equips/unequips SMG'
       : '';
     return `
       <p class="overlay-kicker">Demolition order no. ${no}</p>
@@ -6496,7 +6522,7 @@
         <button class="btn btn-primary" type="button" data-action="start" data-primary>Play <span class="btn-arrow" aria-hidden="true">→</span></button>
       </div>
       ${abilityStripHTML()}
-      <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause${smgHint}</p>
+      <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to move · hold <kbd>Left click</kbd> to attack/dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause${smgHint}</p>
     `;
   }
 
@@ -6748,14 +6774,12 @@
     if (!reduceMotion) shake = Math.max(shake, next > 0 ? 1.2 : 2.2);
 
     if (next > 0) {
-      addFloater(`ROCK ${next}/${ROCK_MINING_TICKS}`, px, py - 30, '#ece5d8', 13, 0.75);
       invalidateTerrain(x, y);
       return false;
     }
 
     currentLevel.rockHp[y][x] = 0;
     currentLevel.tiles[y][x] = 'dirt';
-    addFloater('ROCK BREAKS', px, py - 30, '#fff5df', 14, 0.9);
     digCell(x, y);
     return true;
   }
@@ -6959,6 +6983,9 @@
     const nx = player.cx + dir.x;
     const ny = player.cy + dir.y;
     if (!isUnderground(nx, ny)) return false;
+    // Movement alone only traverses existing tunnel. New terrain requires the
+    // shovel attack to be held.
+    if (!currentLevel.dug[ny][nx] && !houseShovelHeld) return false;
     if (currentLevel.tiles[ny][nx] === 'rock') {
       // Rock is a stationary mining tick. The player stays put for all five
       // cracks; the fifth tick breaks the rock and leaves the cell open.
@@ -7530,29 +7557,27 @@
       dungeonAttack();
       return;
     }
-    if (selectedAbilityId !== 'smg' || !smgUnlocked) return;
     if (state !== 'playing' && state !== 'fuse') return;
-    if (event.button !== 0 || smgPointerId !== null) return;
+    if (event.button !== 0 || houseShovelPointerId !== null || smgPointerId !== null) return;
     const aim = pointerToGameScreen(event);
     if (!aim) return;
-    smgAim = aim;
-    if (smgActive === false) {
-      sfx.no();
-      showToast('SMG is unequipped — press 1 to equip it first.', 1600);
-      return;
-    }
-    if (smgAmmo <= 0) {
-      sfx.no();
-      showToast('SMG empty — press 1 to unequip, then mine blocks to reload it.', 1700);
-      return;
-    }
-    smgHeld = true;
-    smgPointerId = event.pointerId;
+    const useSmg = selectedAbilityId === 'smg' && smgUnlocked && smgActive && smgAmmo > 0;
+    houseShovelAim = aim;
+    houseShovelHeld = true;
+    houseShovelPointerId = event.pointerId;
     sfx.init();
     focusFrame();
     event.preventDefault();
     try { dom.game.setPointerCapture(event.pointerId); } catch (err) { /* ignore */ }
-    tryFireSmg();
+    if (useSmg) {
+      smgAim = aim;
+      smgHeld = true;
+      smgPointerId = event.pointerId;
+      tryFireSmg();
+    }
+    // The shovel is always the house melee weapon; when the SMG is equipped
+    // and loaded, the same attack input also fires it.
+    tryHouseShovel();
   }
 
   function onSmgPointerMove(event) {
@@ -7562,9 +7587,10 @@
       if (aim) dungeon.aim = aim;
       return;
     }
-    if (selectedAbilityId !== 'smg' || !smgUnlocked) return;
     const aim = pointerToGameScreen(event);
-    if (aim) smgAim = aim;
+    if (!aim) return;
+    if (houseShovelPointerId === event.pointerId) houseShovelAim = aim;
+    if (selectedAbilityId === 'smg' && smgUnlocked) smgAim = aim;
   }
 
   function onSmgPointerEnd(event) {
@@ -7574,10 +7600,20 @@
       try { dom.game.releasePointerCapture(event.pointerId); } catch (err) { /* ignore */ }
       return;
     }
-    if (smgPointerId === null || event.pointerId !== smgPointerId) return;
-    smgHeld = false;
-    smgPointerId = null;
-    try { dom.game.releasePointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+    let released = false;
+    if (houseShovelPointerId === event.pointerId) {
+      houseShovelHeld = false;
+      houseShovelPointerId = null;
+      released = true;
+    }
+    if (smgPointerId === event.pointerId) {
+      smgHeld = false;
+      smgPointerId = null;
+      released = true;
+    }
+    if (released) {
+      try { dom.game.releasePointerCapture(event.pointerId); } catch (err) { /* ignore */ }
+    }
   }
 
   function smgAimWorld() {
@@ -7707,9 +7743,9 @@
     };
   }
 
-  function damageCop(cop) {
+  function damageCop(cop, amount = SMG_DAMAGE) {
     if (!cop || cop.hp <= 0) return;
-    cop.hp = Math.max(0, cop.hp - SMG_DAMAGE);
+    cop.hp = Math.max(0, cop.hp - amount);
     const px = cellPX(cop.x);
     const py = cellPX(cop.y) - 4;
     if (cop.hp > 0) {
@@ -7722,9 +7758,9 @@
     updatePoliceHud();
   }
 
-  function damageSwatVan(car) {
+  function damageSwatVan(car, amount = SMG_DAMAGE) {
     if (!car || car.kind !== 'swat' || car.exploded || !(car.hp > 0)) return;
-    car.hp = Math.max(0, car.hp - SMG_DAMAGE);
+    car.hp = Math.max(0, car.hp - amount);
     const px = car.x;
     const py = car.y - 18;
     if (car.hp > 0) {
@@ -7808,6 +7844,152 @@
     }
     refreshSmgTip();
     return true;
+  }
+
+  function houseShovelLineClear(ox, oy, tx, ty) {
+    if (!currentLevel) return false;
+    const dx = tx - ox;
+    const dy = ty - oy;
+    const dist = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.ceil(dist / 3));
+    const cols = mapCols();
+    for (let i = 1; i < steps; i++) {
+      const x = Math.floor((ox + (dx * i) / steps) / TILE);
+      const y = Math.floor((oy + (dy * i) / steps) / TILE);
+      if (y < GROUND_ROW || y >= ROWS || x < 0 || x >= cols) continue;
+      if (!currentLevel.dug[y][x]) return false;
+    }
+    return true;
+  }
+
+  function houseShovelTerrainTarget(originX, originY, angle) {
+    if (!player || !currentLevel) return null;
+    let best = null;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const x = player.cx + dx;
+        const y = player.cy + dy;
+        if (!isUnderground(x, y) || currentLevel.dug[y][x]) continue;
+        const tx = cellPX(x);
+        const ty = cellPX(y);
+        const dist = Math.hypot(tx - originX, ty - originY);
+        if (dist > HOUSE_SHOVEL_RANGE) continue;
+        const diff = Math.atan2(
+          Math.sin(Math.atan2(ty - originY, tx - originX) - angle),
+          Math.cos(Math.atan2(ty - originY, tx - originX) - angle)
+        );
+        if (Math.abs(diff) > HOUSE_SHOVEL_HALF_ANGLE) continue;
+        if (!best || dist < best.dist) best = { x, y, dist };
+      }
+    }
+    return best;
+  }
+
+  function shovelDigCell(x, y) {
+    if (!currentLevel || !isUnderground(x, y)) return false;
+    const pipe = pipeAtCell(x, y);
+    if (pipe) {
+      handlePipeHit(pipe);
+      return true;
+    }
+    if (currentLevel.tiles[y][x] === 'rock') {
+      hitRock(x, y);
+      return true;
+    }
+    if (!currentLevel.dug[y][x]) {
+      digCell(x, y);
+      return true;
+    }
+    return false;
+  }
+
+  function tryHouseShovel() {
+    if (!currentLevel || !player) return false;
+    if (state !== 'playing' && state !== 'fuse') return false;
+    if (houseShovelCooldown > 0) return false;
+    const pp = playerPixel();
+    let targetX;
+    let targetY;
+    if (houseShovelAim) {
+      targetX = camX + houseShovelAim.x / ZOOM;
+      targetY = camY + houseShovelAim.y / ZOOM;
+    } else {
+      const facing = DIRS[player.facing] || DIRS.right;
+      targetX = pp.x + facing.x * TILE * 2;
+      targetY = pp.y + facing.y * TILE * 2;
+    }
+    let angle = Math.atan2(targetY - pp.y, targetX - pp.x);
+    if (!Number.isFinite(angle)) {
+      const facing = DIRS[player.facing] || DIRS.right;
+      angle = Math.atan2(facing.y, facing.x);
+    }
+    houseShovelAngle = angle;
+    houseShovelSwing = HOUSE_SHOVEL_SWING_TIME;
+    houseShovelCooldown = HOUSE_SHOVEL_COOLDOWN;
+    let hits = 0;
+    const inCone = (ex, ey, radius) => {
+      const dx = ex - pp.x;
+      const dy = ey - pp.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist - radius > HOUSE_SHOVEL_RANGE) return false;
+      if (dist < 0.001) return true;
+      const diff = Math.atan2(
+        Math.sin(Math.atan2(dy, dx) - angle),
+        Math.cos(Math.atan2(dy, dx) - angle)
+      );
+      return Math.abs(diff) <= HOUSE_SHOVEL_HALF_ANGLE;
+    };
+
+    for (const cop of policeUnits) {
+      if (cop.hp <= 0) continue;
+      const cx = cellPX(cop.x);
+      const cy = cellPX(cop.y) - 4;
+      if (!inCone(cx, cy, 14) || !houseShovelLineClear(pp.x, pp.y, cx, cy)) continue;
+      damageCop(cop, HOUSE_SHOVEL_DAMAGE);
+      hits++;
+    }
+    for (const mech of mechaUnits) {
+      if (!mech.alive) continue;
+      const cx = cellPX(mech.x + 1);
+      const cy = cellPX(mech.y + 1);
+      if (!inCone(cx, cy, TILE) || !houseShovelLineClear(pp.x, pp.y, cx, cy)) continue;
+      damageMechaUnit(mech, HOUSE_SHOVEL_DAMAGE);
+      hits++;
+    }
+    for (const car of policeCars) {
+      if (!car || car.exploded || car.kind !== 'swat' || !(car.hp > 0)) continue;
+      const cx = car.x;
+      const cy = car.y - 16;
+      if (!inCone(cx, cy, SWAT_VAN_HIT_RADIUS) || !houseShovelLineClear(pp.x, pp.y, cx, cy)) continue;
+      damageSwatVan(car, HOUSE_SHOVEL_DAMAGE);
+      hits++;
+    }
+
+    // When standing still, a shovel hit also digs the terrain cell it reaches
+    // in the attack direction. Movement plus attack digs the normal way.
+    if (!player.moving) {
+      const target = houseShovelTerrainTarget(pp.x, pp.y, angle);
+      if (target && shovelDigCell(target.x, target.y)) hits++;
+      if (!player.moving) {
+        if (Math.abs(Math.cos(angle)) >= Math.abs(Math.sin(angle))) {
+          player.facing = Math.cos(angle) >= 0 ? 'right' : 'left';
+        } else {
+          player.facing = Math.sin(angle) >= 0 ? 'down' : 'up';
+        }
+      }
+    }
+    if (hits > 0) sfx.pipeHit();
+    else sfx.bump();
+    return true;
+  }
+
+  function updateHouseShovel(dt) {
+    if (houseShovelCooldown > 0) houseShovelCooldown = Math.max(0, houseShovelCooldown - dt);
+    if (houseShovelSwing > 0) houseShovelSwing = Math.max(0, houseShovelSwing - dt);
+    if (state !== 'playing' && state !== 'fuse') return;
+    if (!houseShovelHeld || houseShovelCooldown > 0) return;
+    tryHouseShovel();
   }
 
   function updateSmg(dt) {
@@ -8342,9 +8524,9 @@
     }
   }
 
-  function damageMechaUnit(mech) {
+  function damageMechaUnit(mech, amount = SMG_DAMAGE) {
     if (!mech || !mech.alive) return;
-    mech.hp = Math.max(0, mech.hp - SMG_DAMAGE);
+    mech.hp = Math.max(0, mech.hp - amount);
     const px = cellPX(mech.x + 1);
     const py = cellPX(mech.y) + 18;
     if (mech.hp > 0) {
@@ -10378,6 +10560,7 @@
     if (state === 'playing' || state === 'fuse') {
       updateMovement(dt);
       updateSmg(dt);
+      updateHouseShovel(dt);
       updateCameras(dt);
       updateGroundSensors(dt);
       updatePolice(dt);
@@ -10534,6 +10717,10 @@
             smgDamage: SMG_DAMAGE,
             smgMagSize: SMG_MAG_SIZE,
             smgReloadBlocks: SMG_RELOAD_BLOCKS,
+            houseShovelRange: HOUSE_SHOVEL_RANGE,
+            houseShovelHalfAngleDeg: 30,
+            houseShovelCooldown: HOUSE_SHOVEL_COOLDOWN,
+            houseShovelDamage: HOUSE_SHOVEL_DAMAGE,
             pipeHitsToBreak: PIPE_HITS_TO_BREAK,
             rockMiningTicks: ROCK_MINING_TICKS,
             dirtyWaterBlocks: DIRTY_WATER_BLOCKS,
@@ -10648,6 +10835,13 @@
             magSize: SMG_MAG_SIZE,
             minedSinceReload: smgMinedSinceReload,
             reloadBlocks: SMG_RELOAD_BLOCKS,
+          },
+          houseShovel: {
+            held: houseShovelHeld,
+            cooldown: houseShovelCooldown,
+            swing: houseShovelSwing,
+            aim: houseShovelAim ? { x: houseShovelAim.x, y: houseShovelAim.y } : null,
+            angleDeg: houseShovelAngle * 180 / Math.PI,
           },
           dirtyWater: {
             blocks: dirtyWaterBlocks,

@@ -141,7 +141,7 @@
                     </button>
                   </div>
                 </div>
-                <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause · pick your gear in the Arsenal</p>
+                <p class="overlay-hint"><kbd>WASD</kbd> / <kbd>arrows</kbd> to move · hold <kbd>Left click</kbd> to attack/dig · <kbd>Space</kbd> to plant · <kbd>P</kbd> to pause · pick your gear in the Arsenal</p>
               </div>
             </div>
           </div>
@@ -155,17 +155,17 @@
         </div>
 
         <div class="touch" id="touchControls" aria-label="Touch controls">
-          <div class="dpad" aria-label="Dig direction">
-            <button class="pad-btn" type="button" data-dir="up" aria-label="Dig up">
+          <div class="dpad" aria-label="Move direction">
+            <button class="pad-btn" type="button" data-dir="up" aria-label="Move up">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
             </button>
-            <button class="pad-btn" type="button" data-dir="left" aria-label="Dig left">
+            <button class="pad-btn" type="button" data-dir="left" aria-label="Move left">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
             </button>
-            <button class="pad-btn" type="button" data-dir="down" aria-label="Dig down">
+            <button class="pad-btn" type="button" data-dir="down" aria-label="Move down">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
             </button>
-            <button class="pad-btn" type="button" data-dir="right" aria-label="Dig right">
+            <button class="pad-btn" type="button" data-dir="right" aria-label="Move right">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
             </button>
           </div>
@@ -177,7 +177,7 @@
               </svg>
               <span>Plant charge</span>
             </button>
-            <p class="touch-note">Hold an arrow to dig. Plant on a weak spot.</p>
+            <p class="touch-note">Hold the playfield to attack. Hold attack + an arrow to dig. Plant on a weak spot.</p>
           </div>
         </div>
       </section>
@@ -211,7 +211,11 @@
           <ul class="key-list">
             <li>
               <span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span class="or">or</span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd></span>
-              <span class="key-desc">Dig and move through dirt</span>
+              <span class="key-desc">Move through open tunnel; hold attack to dig</span>
+            </li>
+            <li>
+              <span class="keys"><kbd>Left click</kbd><span class="or">/</span><kbd>touch</kbd></span>
+              <span class="key-desc">Hold to swing the shovel (1 damage; digs the block it hits)</span>
             </li>
             <li>
               <span class="keys"><kbd>Space</kbd></span>
@@ -223,7 +227,7 @@
             </li>
           </ul>
           <ul class="legend">
-            <li><i class="swatch swatch-rock" aria-hidden="true"></i>Rock needs 5 mining ticks</li>
+            <li><i class="swatch swatch-rock" aria-hidden="true"></i>Rock takes 5 shovel hits</li>
             <li><i class="swatch swatch-gold" aria-hidden="true"></i>Loot becomes coins on clear</li>
             <li><i class="swatch swatch-danger" aria-hidden="true"></i>Red tiles are the blast zone</li>
           </ul>
@@ -231,7 +235,7 @@
 
         <section class="panel tip-panel">
           <span class="eyebrow">Foreman’s notes</span>
-          <p id="tipText">Rocks take five mining ticks to crack. Keep pushing into one to break it.</p>
+          <p id="tipText">Hold the attack button to dig. The shovel deals 1 damage and digs the dirt it hits.</p>
         </section>
       </aside>
     </main>
