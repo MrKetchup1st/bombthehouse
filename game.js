@@ -357,7 +357,8 @@
   const TIPS = [
     'Rocks take five shovel hits to crack.',
     'Hold the attack button to dig; moving alone only follows open tunnel.',
-    'The shovel deals 1 damage and digs the dirt, rock, or pipe it reaches.',
+    'The shovel deals 1 damage and digs the dirt, rock, or pipe directly up, down, left, or right. Diagonals cannot be dug.',
+    'The white wedge is the shovel hitbox; it stays visible for the length of the swing.',
     'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
     'Gold is worth 1 coin and diamonds 2 coins when the house falls.',
     'Every successful demolition adds 5 bonus coins to your bank.',
@@ -3258,6 +3259,31 @@
     }
   }
 
+  function drawHouseShovelHitbox() {
+    if (houseShovelSwing <= 0 || !player || !currentLevel) return;
+    if (state !== 'playing' && state !== 'fuse') return;
+    const pp = playerPixel();
+    const alpha = clamp(houseShovelSwing / HOUSE_SHOVEL_SWING_TIME, 0, 1);
+    ctx.save();
+    ctx.translate(pp.x, pp.y);
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.24 * alpha})`;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.9 * alpha})`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(
+      0,
+      0,
+      HOUSE_SHOVEL_RANGE,
+      houseShovelAngle - HOUSE_SHOVEL_HALF_ANGLE,
+      houseShovelAngle + HOUSE_SHOVEL_HALF_ANGLE
+    );
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // -------------------------------------------------------------------------
   // Particles, floaters and flying house pieces
   // -------------------------------------------------------------------------
@@ -5693,6 +5719,7 @@
     drawDangerZone(t);
     drawItems(t);
     drawDoors(t);
+    drawHouseShovelHitbox();
     drawDigger(t);
     drawPolice(t);
     drawMechaUnits(t);
@@ -7865,23 +7892,21 @@
   function houseShovelTerrainTarget(originX, originY, angle) {
     if (!player || !currentLevel) return null;
     let best = null;
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        if (dx === 0 && dy === 0) continue;
-        const x = player.cx + dx;
-        const y = player.cy + dy;
-        if (!isUnderground(x, y) || currentLevel.dug[y][x]) continue;
-        const tx = cellPX(x);
-        const ty = cellPX(y);
-        const dist = Math.hypot(tx - originX, ty - originY);
-        if (dist > HOUSE_SHOVEL_RANGE) continue;
-        const diff = Math.atan2(
-          Math.sin(Math.atan2(ty - originY, tx - originX) - angle),
-          Math.cos(Math.atan2(ty - originY, tx - originX) - angle)
-        );
-        if (Math.abs(diff) > HOUSE_SHOVEL_HALF_ANGLE) continue;
-        if (!best || dist < best.dist) best = { x, y, dist };
-      }
+    // Digging is cardinal only: diagonal dirt/rock/pipes are never targeted.
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const x = player.cx + dx;
+      const y = player.cy + dy;
+      if (!isUnderground(x, y) || currentLevel.dug[y][x]) continue;
+      const tx = cellPX(x);
+      const ty = cellPX(y);
+      const dist = Math.hypot(tx - originX, ty - originY);
+      if (dist > HOUSE_SHOVEL_RANGE) continue;
+      const diff = Math.atan2(
+        Math.sin(Math.atan2(ty - originY, tx - originX) - angle),
+        Math.cos(Math.atan2(ty - originY, tx - originX) - angle)
+      );
+      if (Math.abs(diff) > HOUSE_SHOVEL_HALF_ANGLE) continue;
+      if (!best || dist < best.dist) best = { x, y, dist };
     }
     return best;
   }
