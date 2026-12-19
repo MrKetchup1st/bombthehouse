@@ -29,7 +29,9 @@
   const CAMERA_FOLLOW_RATE = 18;
   const SKY_H = 120;
   const GROUND_ROW = 3;
-  const START_COL = 1;
+  // Leave ten blocks of diggable ground behind the start, away from the house.
+  const BACKWARD_BLOCKS = 10;
+  const START_COL = 1 + BACKWARD_BLOCKS;
   const START_ROW = GROUND_ROW;
   // The house waits at the far right end of the map, with a little open ground
   // on the other side of it. The long tunnel from the entrance is the point.
@@ -89,6 +91,10 @@
   const DOOR_SIZE = 2;
   const DOOR_BOTTOM_LAYERS = 5;
   const DOOR_HOUSE_CLEARANCE = 50;
+  // In houses 06+, the single hidden door sits at the far end of the new
+  // backward area, with a clear two-column shaft running down to it.
+  const BACKWARD_DOOR_X = 1;
+  const BACKWARD_DOOR_Y = ROWS - 3;
 
   // Secret dungeon arena. A 2x2 hidden door opens into a single-screen room
   // with a gauntlet of police and a mecha at the far end.
@@ -372,7 +378,8 @@
     'SMG shots are hitscan — officer damage lands on the same frame as the yellow beam.',
     'SMG beams keep going past your cursor until they hit a solid block, the map edge, or an officer. They cannot pass through blocks.',
     'Clear a house to unlock the next one in the level picker. House 01 is open from the start.',
-    'From house 6, one hidden 2x2 door sits in the bottom five layers, at least 50 blocks from the house.',
+    'You can dig 10 blocks behind the start, away from the house.',
+    'From house 6, the hidden 2x2 door is at the far end of that back area, in the bottom rows.',
     'Dig a hidden door out and press Space to enter the secret dungeon.',
     'Without the SMG, the dungeon shovel stuns every cop in a 15-degree, 1.5-block cone.',
     'Beat the mecha at the end of the dungeon to return to the house.',
@@ -833,6 +840,17 @@
     const rows = TARGET_ROWS[targetCount];
     const targets = targetCols.map((x, i) => ({ x, y: rows[i], planted: false, index: i }));
     for (const t of targets) tiles[t.y][t.x] = 'weak';
+    const hasBackwardDoor = number >= DOOR_MIN_LEVEL;
+    function inBackwardDoorZone(x, y) {
+      return hasBackwardDoor
+        && x >= BACKWARD_DOOR_X && x < BACKWARD_DOOR_X + DOOR_SIZE
+        && y >= BACKWARD_DOOR_Y && y < BACKWARD_DOOR_Y + DOOR_SIZE;
+    }
+    function inBackwardDoorShaft(x, y) {
+      return hasBackwardDoor
+        && x >= BACKWARD_DOOR_X && x < BACKWARD_DOOR_X + DOOR_SIZE
+        && y >= GROUND_ROW && y < ROWS;
+    }
 
     // Rocks: placed in small clusters across the full crossing. Reachability is
     // validated once per layout attempt instead of on every single cluster.
@@ -841,7 +859,9 @@
     function rockAllowed(x, y) {
       if (x < 0 || x >= cols || y < GROUND_ROW + 2 || y >= ROWS) return false;
       if (tiles[y][x] !== 'dirt') return false;
-      if (x <= 3 && y <= 8) return false;
+      if (x <= START_COL + 2 && y <= 8) return false;
+      // Houses 06+ keep a clear two-block shaft down to the backward door.
+      if (inBackwardDoorShaft(x, y)) return false;
       for (const t of targets) {
         if (Math.abs(t.x - x) + Math.abs(t.y - y) <= 1) return false;
       }
@@ -952,6 +972,7 @@
         if (!reachable[y][x] || tiles[y][x] !== 'dirt') continue;
         if (x === START_COL && y === START_ROW) continue;
         if (Math.abs(x - START_COL) <= 1 && Math.abs(y - START_ROW) <= 1) continue;
+        if (inBackwardDoorZone(x, y)) continue;
         if (targets.some((t) => Math.abs(t.x - x) + Math.abs(t.y - y) <= 1)) continue;
         lootCandidates.push([x, y]);
       }
@@ -1007,36 +1028,47 @@
       }
     }
 
-    // One hidden dungeon door per house from house 6 onward. It is placed on
-    // plain, reachable dirt in the bottom five rows, clear of the house by at
-    // least 50 empty columns. Door cells remain normal dirt until dug.
+    // One hidden dungeon door per house from house 6 onward. The backward door
+    // sits at the far end of the new 10-block back area. A reserved two-column
+    // shaft keeps the way down free of rock; the door still stays invisible
+    // until the player digs its cells out.
     const doors = [];
     if (number >= DOOR_MIN_LEVEL) {
       const reachable = bfsReach(tiles, cols);
-      const candidates = [];
-      const minX = 1;
-      const maxX = houseLeft - DOOR_HOUSE_CLEARANCE - DOOR_SIZE;
-      const minY = ROWS - DOOR_BOTTOM_LAYERS;
-      const maxY = ROWS - DOOR_SIZE;
-      for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
-          let ok = true;
-          for (let dy = 0; dy < DOOR_SIZE && ok; dy++) {
-            for (let dx = 0; dx < DOOR_SIZE && ok; dx++) {
-              const cx = x + dx;
-              const cy = y + dy;
-              if (tiles[cy][cx] !== 'dirt' || !reachable[cy][cx] || items[cy][cx]) { ok = false; break; }
-              if (targets.some((t) => t.x === cx && t.y === cy)) { ok = false; break; }
-              if (sensors.some((s) => s.col === cx && s.row === cy)) { ok = false; break; }
-            }
+      const doorFitsAt = (x, y) => {
+        if (x < 1 || x + DOOR_SIZE > cols) return false;
+        if (x > houseLeft - DOOR_HOUSE_CLEARANCE - DOOR_SIZE) return false;
+        if (y < ROWS - DOOR_BOTTOM_LAYERS || y + DOOR_SIZE > ROWS) return false;
+        for (let dy = 0; dy < DOOR_SIZE; dy++) {
+          for (let dx = 0; dx < DOOR_SIZE; dx++) {
+            const cx = x + dx;
+            const cy = y + dy;
+            if (tiles[cy][cx] !== 'dirt' || !reachable[cy][cx] || items[cy][cx]) return false;
+            if (targets.some((t) => t.x === cx && t.y === cy)) return false;
+            if (sensors.some((s) => s.col === cx && s.row === cy)) return false;
           }
-          if (ok) candidates.push([x, y]);
+        }
+        return true;
+      };
+      let chosen = null;
+      if (doorFitsAt(BACKWARD_DOOR_X, BACKWARD_DOOR_Y)) {
+        chosen = { x: BACKWARD_DOOR_X, y: BACKWARD_DOOR_Y };
+      } else {
+        // Defensive fallback: keep one door available if a future generator
+        // change ever makes the fixed back corner unusable.
+        const candidates = [];
+        const maxX = houseLeft - DOOR_HOUSE_CLEARANCE - DOOR_SIZE;
+        for (let y = ROWS - DOOR_BOTTOM_LAYERS; y <= ROWS - DOOR_SIZE; y++) {
+          for (let x = 1; x <= maxX; x++) {
+            if (doorFitsAt(x, y)) candidates.push([x, y]);
+          }
+        }
+        if (candidates.length) {
+          const [x, y] = candidates[Math.floor(rng() * candidates.length)];
+          chosen = { x, y };
         }
       }
-      if (candidates.length) {
-        const [x, y] = candidates[Math.floor(rng() * candidates.length)];
-        doors.push({ x, y, size: DOOR_SIZE, entered: false });
-      }
+      if (chosen) doors.push({ x: chosen.x, y: chosen.y, size: DOOR_SIZE, entered: false });
     }
 
     // Each intact rock needs five stationary mining ticks. The parallel health
@@ -10519,6 +10551,10 @@
             sensorPulseSlowFactor: SENSOR_PULSE_SLOW_FACTOR,
             sensorSuspicionSeconds: SENSOR_SUSPICION_SECONDS,
             sensorSuspicionDrainRate: SENSOR_SUSPICION_DRAIN_RATE,
+            backwardBlocks: BACKWARD_BLOCKS,
+            startCol: START_COL,
+            backwardDoorX: BACKWARD_DOOR_X,
+            backwardDoorY: BACKWARD_DOOR_Y,
             doorMinLevel: DOOR_MIN_LEVEL,
             doorSize: DOOR_SIZE,
             doorBottomLayers: DOOR_BOTTOM_LAYERS,
