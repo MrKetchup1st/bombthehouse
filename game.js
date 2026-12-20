@@ -174,11 +174,13 @@
   const SMG_RELOAD_BLOCKS = 25;
   // House shovel: melee weapon and digging implement. Digging is gated behind
   // the attack button; holding attack + a direction digs at the normal pace.
-  const HOUSE_SHOVEL_RANGE = TILE * 1.5;
-  const HOUSE_SHOVEL_HALF_ANGLE = (30 * Math.PI) / 180;
+  const HOUSE_SHOVEL_RANGE = TILE * 3;
+  const HOUSE_SHOVEL_HALF_ANGLE = (10 * Math.PI) / 180;
   const HOUSE_SHOVEL_COOLDOWN = DIG_TIME;
   const HOUSE_SHOVEL_SWING_TIME = 0.17;
   const HOUSE_SHOVEL_DAMAGE = 1;
+  const HOUSE_SHOVEL_STUN = 2.0;
+  const HOUSE_SHOVEL_DIG_DEPTH = 3;
   const COP_SIGHT_RANGE = 9;
   const COP_DIG_TIME = 0.24;
   const COP_WALK_TIME = 0.12;
@@ -357,8 +359,8 @@
   const TIPS = [
     'Rocks take five shovel hits to crack.',
     'Hold the attack button to dig; moving alone only follows open tunnel.',
-    'The shovel deals 1 damage and digs the dirt, rock, or pipe directly up, down, left, or right. Diagonals cannot be dug.',
-    'The white wedge is the shovel hitbox; it stays visible for the length of the swing.',
+    'The shovel deals 1 damage, stuns officers for 2 seconds, and clears a 3-block cardinal line of dirt.',
+    'The 20-degree white wedge is the shovel hitbox; diagonal digging is never allowed.',
     'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
     'Gold is worth 1 coin and diamonds 2 coins when the house falls.',
     'Every successful demolition adds 5 bonus coins to your bank.',
@@ -406,7 +408,7 @@
     {
       id: 'smg',
       name: 'Sub machine gun',
-      description: 'Illegally obtained. Fires at your cursor, 10-shots cops, has a 0.3 second cooldown, and reloads only while unequipped.',
+      description: 'Illegally obtained',
       cost: 100,
     },
   ];
@@ -6512,11 +6514,7 @@
       const cost = `${ability.cost} coin${ability.cost === 1 ? '' : 's'}`;
       const canAfford = coins >= ability.cost;
       const costLabel = unlocked && ability.cost > 0 ? 'Unlocked' : cost;
-      const description = locked
-        ? (canAfford
-          ? `Unlock for ${cost} — click to buy.`
-          : `Unlock for ${cost} — you have ${coins}.`)
-        : ability.description;
+      const description = ability.description;
       const title = locked
         ? (canAfford ? `Unlock for ${cost}` : `Need ${ability.cost - coins} more coins to unlock`)
         : ability.name;
@@ -7889,26 +7887,41 @@
     return true;
   }
 
-  function houseShovelTerrainTarget(originX, originY, angle) {
-    if (!player || !currentLevel) return null;
-    let best = null;
-    // Digging is cardinal only: diagonal dirt/rock/pipes are never targeted.
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-      const x = player.cx + dx;
-      const y = player.cy + dy;
-      if (!isUnderground(x, y) || currentLevel.dug[y][x]) continue;
-      const tx = cellPX(x);
-      const ty = cellPX(y);
-      const dist = Math.hypot(tx - originX, ty - originY);
-      if (dist > HOUSE_SHOVEL_RANGE) continue;
-      const diff = Math.atan2(
-        Math.sin(Math.atan2(ty - originY, tx - originX) - angle),
-        Math.cos(Math.atan2(ty - originY, tx - originX) - angle)
-      );
-      if (Math.abs(diff) > HOUSE_SHOVEL_HALF_ANGLE) continue;
-      if (!best || dist < best.dist) best = { x, y, dist };
+  function houseShovelDigTargets(angle) {
+    if (!player || !currentLevel) return [];
+    // Pick the cardinal direction inside the wedge. Diagonal aim never picks
+    // a target, preserving cardinal-only digging.
+    let dir = null;
+    let bestDiff = Infinity;
+    for (const candidate of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const centerAngle = Math.atan2(candidate[1], candidate[0]);
+      const diff = Math.abs(Math.atan2(
+        Math.sin(centerAngle - angle),
+        Math.cos(centerAngle - angle)
+      ));
+      if (diff <= HOUSE_SHOVEL_HALF_ANGLE && diff < bestDiff) {
+        bestDiff = diff;
+        dir = candidate;
+      }
     }
-    return best;
+    if (!dir) return [];
+
+    const targets = [];
+    for (let step = 1; step <= HOUSE_SHOVEL_DIG_DEPTH; step++) {
+      if (step * TILE > HOUSE_SHOVEL_RANGE) break;
+      const x = player.cx + dir[0] * step;
+      const y = player.cy + dir[1] * step;
+      if (!isUnderground(x, y)) break;
+      if (currentLevel.dug[y][x]) continue;
+      if (pipeAtCell(x, y) || currentLevel.tiles[y][x] === 'rock') {
+        // Only a rock/pipe at the front of the line gets a single hit; dirt
+        // under the wedge is cleared as one simultaneous multi-block dig.
+        if (targets.length === 0) targets.push({ x, y });
+        break;
+      }
+      targets.push({ x, y });
+    }
+    return targets;
   }
 
   function shovelDigCell(x, y) {
@@ -7972,6 +7985,7 @@
       const cy = cellPX(cop.y) - 4;
       if (!inCone(cx, cy, 14) || !houseShovelLineClear(pp.x, pp.y, cx, cy)) continue;
       damageCop(cop, HOUSE_SHOVEL_DAMAGE);
+      if (cop.hp > 0) cop.stun = Math.max(cop.stun || 0, HOUSE_SHOVEL_STUN);
       hits++;
     }
     for (const mech of mechaUnits) {
@@ -7991,11 +8005,12 @@
       hits++;
     }
 
-    // When standing still, a shovel hit also digs the terrain cell it reaches
-    // in the attack direction. Movement plus attack digs the normal way.
+    // When standing still, the shovel clears up to three dirt cells in a
+    // cardinal line through the wedge. Movement plus attack digs the normal way.
     if (!player.moving) {
-      const target = houseShovelTerrainTarget(pp.x, pp.y, angle);
-      if (target && shovelDigCell(target.x, target.y)) hits++;
+      for (const target of houseShovelDigTargets(angle)) {
+        if (shovelDigCell(target.x, target.y)) hits++;
+      }
       if (!player.moving) {
         if (Math.abs(Math.cos(angle)) >= Math.abs(Math.sin(angle))) {
           player.facing = Math.cos(angle) >= 0 ? 'right' : 'left';
@@ -8239,6 +8254,7 @@
       plantDir: 0,
       blasts: 0,
       firing: false,
+      stun: 0,
     };
     policeUnits.push(cop);
     return cop;
@@ -9073,6 +9089,9 @@
   }
 
   function updateCops(dt) {
+    for (const cop of policeUnits) {
+      if (cop.stun > 0) cop.stun = Math.max(0, cop.stun - dt);
+    }
     if (policeStunTimer > 0) {
       for (const cop of policeUnits) {
         cop.sight = false;
@@ -9083,6 +9102,12 @@
     }
     const speed = officerSpeedBuff();
     for (const cop of policeUnits) {
+      if (cop.stun > 0) {
+        cop.sight = false;
+        cop.sightTime = 0;
+        cop.firing = false;
+        continue;
+      }
       cop.chargeCooldown = Math.max(0, cop.chargeCooldown - dt);
       cop.shootTimer -= dt;
       if (cop.plantTimer > 0) {
@@ -9975,7 +10000,7 @@
       ctx.restore();
     }
 
-    if (policeStunTimer > 0) {
+    if (policeStunTimer > 0 || cop.stun > 0) {
       ctx.save();
       ctx.fillStyle = '#ffe36e';
       for (let i = 0; i < 3; i++) {
@@ -10077,8 +10102,8 @@
     ctx.arc(0, -15.8 + bob, 1.15, 0, Math.PI * 2);
     ctx.fill();
 
-    // Dizzy stars while a car blast has the officers stunned.
-    if (policeStunTimer > 0) {
+    // Dizzy stars while a car blast or shovel has the officer stunned.
+    if (policeStunTimer > 0 || cop.stun > 0) {
       ctx.save();
       ctx.fillStyle = '#ffe36e';
       for (let i = 0; i < 3; i++) {
@@ -10743,9 +10768,12 @@
             smgMagSize: SMG_MAG_SIZE,
             smgReloadBlocks: SMG_RELOAD_BLOCKS,
             houseShovelRange: HOUSE_SHOVEL_RANGE,
-            houseShovelHalfAngleDeg: 30,
+            houseShovelHalfAngleDeg: 10,
+            houseShovelWedgeDeg: 20,
             houseShovelCooldown: HOUSE_SHOVEL_COOLDOWN,
             houseShovelDamage: HOUSE_SHOVEL_DAMAGE,
+            houseShovelStun: HOUSE_SHOVEL_STUN,
+            houseShovelDigDepth: HOUSE_SHOVEL_DIG_DEPTH,
             pipeHitsToBreak: PIPE_HITS_TO_BREAK,
             rockMiningTicks: ROCK_MINING_TICKS,
             dirtyWaterBlocks: DIRTY_WATER_BLOCKS,
@@ -10867,6 +10895,9 @@
             swing: houseShovelSwing,
             aim: houseShovelAim ? { x: houseShovelAim.x, y: houseShovelAim.y } : null,
             angleDeg: houseShovelAngle * 180 / Math.PI,
+            wedgeDeg: 20,
+            digDepth: HOUSE_SHOVEL_DIG_DEPTH,
+            stun: HOUSE_SHOVEL_STUN,
           },
           dirtyWater: {
             blocks: dirtyWaterBlocks,
@@ -11017,6 +11048,7 @@
               shots: cop.shotsFired,
               plantTimer: cop.plantTimer,
               plantDir: cop.plantDir,
+              stun: cop.stun || 0,
               chargeCooldown: cop.chargeCooldown,
               blasts: cop.blasts,
             })),
