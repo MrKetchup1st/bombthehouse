@@ -209,7 +209,8 @@
   const SMG_RELOAD_BLOCKS = 25;
   // House shovel: melee weapon and digging implement. Digging is gated behind
   // the attack button; holding attack + a direction digs at the normal pace.
-  const HOUSE_SHOVEL_RANGE = TILE * 3;
+  const HOUSE_SHOVEL_DIAGONAL_BLOCKS = 0.85;
+  const HOUSE_SHOVEL_RANGE = TILE * Math.SQRT2 * HOUSE_SHOVEL_DIAGONAL_BLOCKS;
   const HOUSE_SHOVEL_HALF_ANGLE = (10 * Math.PI) / 180;
   const HOUSE_SHOVEL_COOLDOWN = DIG_TIME;
   const HOUSE_SHOVEL_SWING_TIME = 0.17;
@@ -394,8 +395,8 @@
   const TIPS = [
     'Rocks take five shovel hits to crack.',
     'Hold the attack button to dig; moving alone only follows open tunnel.',
-    'The shovel deals 1 damage, stuns officers for 2 seconds, and clears a 3-block cardinal line of dirt.',
-    'The 20-degree white wedge is the shovel hitbox; diagonal digging is never allowed.',
+    'The shovel deals 1 damage, stuns officers for 2 seconds, and digs adjacent dirt in any of 8 directions, including diagonally.',
+    'The 20-degree white wedge is the shovel hitbox; it reaches about 0.85 of a diagonal block.',
     'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
     'Gold is worth 1 coin and diamonds 2 coins when the house falls.',
     'Every successful demolition adds 5 bonus coins to your bank.',
@@ -8047,11 +8048,10 @@
 
   function houseShovelDigTargets(angle) {
     if (!player || !currentLevel) return [];
-    // Pick the cardinal direction inside the wedge. Diagonal aim never picks
-    // a target, preserving cardinal-only digging.
+    // Pick a cardinal or diagonal direction inside the wedge.
     let dir = null;
     let bestDiff = Infinity;
-    for (const candidate of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    for (const candidate of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const centerAngle = Math.atan2(candidate[1], candidate[0]);
       const diff = Math.abs(Math.atan2(
         Math.sin(centerAngle - angle),
@@ -8065,11 +8065,17 @@
     if (!dir) return [];
 
     const targets = [];
+    const originX = cellPX(player.cx);
+    const originY = cellPX(player.cy);
     for (let step = 1; step <= HOUSE_SHOVEL_DIG_DEPTH; step++) {
-      if (step * TILE > HOUSE_SHOVEL_RANGE) break;
       const x = player.cx + dir[0] * step;
       const y = player.cy + dir[1] * step;
       if (!isUnderground(x, y)) break;
+      // Measure to the nearest edge of the target cell so a diagonal block is
+      // reachable while its center is still past the short 0.85-diagonal range.
+      const edgeDx = Math.max(Math.abs(cellPX(x) - originX) - TILE / 2, 0);
+      const edgeDy = Math.max(Math.abs(cellPX(y) - originY) - TILE / 2, 0);
+      if (Math.hypot(edgeDx, edgeDy) > HOUSE_SHOVEL_RANGE) break;
       if (currentLevel.dug[y][x]) continue;
       if (pipeAtCell(x, y) || currentLevel.tiles[y][x] === 'rock') {
         // Only a rock/pipe at the front of the line gets a single hit; dirt
@@ -8163,8 +8169,8 @@
       hits++;
     }
 
-    // When standing still, the shovel clears up to three dirt cells in a
-    // cardinal line through the wedge. Movement plus attack digs the normal way.
+    // When standing still, the short wedge digs the adjacent dirt cell in
+    // any of 8 directions, including diagonally. Movement plus attack digs normally.
     if (!player.moving) {
       for (const target of houseShovelDigTargets(angle)) {
         if (shovelDigCell(target.x, target.y)) hits++;
@@ -10926,6 +10932,7 @@
             smgMagSize: SMG_MAG_SIZE,
             smgReloadBlocks: SMG_RELOAD_BLOCKS,
             houseShovelRange: HOUSE_SHOVEL_RANGE,
+            houseShovelDiagonalBlocks: HOUSE_SHOVEL_DIAGONAL_BLOCKS,
             houseShovelHalfAngleDeg: 10,
             houseShovelWedgeDeg: 20,
             houseShovelCooldown: HOUSE_SHOVEL_COOLDOWN,
@@ -11061,6 +11068,8 @@
             swing: houseShovelSwing,
             aim: houseShovelAim ? { x: houseShovelAim.x, y: houseShovelAim.y } : null,
             angleDeg: houseShovelAngle * 180 / Math.PI,
+            range: HOUSE_SHOVEL_RANGE,
+            diagonalBlocks: HOUSE_SHOVEL_DIAGONAL_BLOCKS,
             wedgeDeg: 20,
             digDepth: HOUSE_SHOVEL_DIG_DEPTH,
             stun: HOUSE_SHOVEL_STUN,
