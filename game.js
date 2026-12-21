@@ -96,8 +96,8 @@
   const BACKWARD_DOOR_X = 1;
   const BACKWARD_DOOR_Y = ROWS - 3;
 
-  // Secret dungeon arena. A 2x2 hidden door opens into a single-screen room
-  // with a gauntlet of police and a mecha at the far end.
+  // Secret dungeon arena. A 2x2 hidden door opens into a five-room gauntlet,
+  // ending in the MARK III walker's Mecha Bay and an explosion-opened exit.
   const DUNGEON_LEFT = 44;
   const DUNGEON_TOP = 76;
   const DUNGEON_RIGHT = 916;
@@ -120,10 +120,45 @@
   const DUNGEON_COP_SHOOT_RANGE = 420;
   const DUNGEON_COP_SHOOT_INTERVAL = 1.7;
   const DUNGEON_MECHA_HP = 64;
-  const DUNGEON_MECHA_RADIUS = 78;
+  const DUNGEON_MECHA_RADIUS = 42;
+  const DUNGEON_MECHA_HEIGHT = TILE * 2;
+  const DUNGEON_MECHA_FIRE_INTERVAL = 0.1;
+  const DUNGEON_MECHA_EXPLOSION_DAMAGE = 15;
+  const DUNGEON_MECHA_EXPLOSION_RADIUS = TILE * 4;
+  const DUNGEON_MECHA_EXPLOSION_DELAY = 0.55;
+  const DUNGEON_MECHA_KEEP_DISTANCE = 220;
   const DUNGEON_BULLET_SPEED = 215;
   const DUNGEON_COP_BULLET_DAMAGE = 1;
   const DUNGEON_MECHA_BULLET_DAMAGE = 2;
+  const DUNGEON_DOOR_Y = 372;
+  const DUNGEON_ROOM_DEFS = [
+    {
+      name: 'Loading Bay',
+      floorTop: '#1c1815', floorBottom: '#100e0d', accent: '#7ce6e1',
+      cops: [[300, 170], [620, 170], [460, 360], [300, 560], [620, 560]],
+    },
+    {
+      name: 'Armory',
+      floorTop: '#171c18', floorBottom: '#0c100d', accent: '#b8d47a',
+      cops: [[260, 260], [500, 170], [720, 300], [520, 520], [280, 520]],
+    },
+    {
+      name: 'Holding Cells',
+      floorTop: '#171a1f', floorBottom: '#0c0e12', accent: '#90c8ff',
+      cops: [[340, 150], [680, 180], [460, 380], [340, 590], [680, 590]],
+    },
+    {
+      name: 'Security Hub',
+      floorTop: '#1d1717', floorBottom: '#110b0b', accent: '#ff9b78',
+      cops: [[240, 180], [700, 180], [240, 560], [700, 560], [470, 370]],
+    },
+    {
+      name: 'Mecha Bay',
+      floorTop: '#171c1c', floorBottom: '#0b1111', accent: '#7ce6e1',
+      boss: true,
+      cops: [],
+    },
+  ];
   const DIRTY_WATER_SLOW_FACTOR = 0.65;
   const POLICE_DELAY = 60;
   const POLICE_WAVE_INTERVAL = 45;
@@ -394,7 +429,9 @@
     'From house 6, the hidden 2x2 door is at the far end of that back area, in the bottom rows.',
     'Dig a hidden door out and press Space to enter the secret dungeon.',
     'The dungeon shovel deals 1 damage and stuns every cop in a 15-degree, 1.5-block cone.',
-    'Beat the mecha at the end of the dungeon to return to the house.',
+    'The secret dungeon has five rooms; clear a room to open its door.',
+    'The fifth room holds MARK III: a two-block walker with 8-way movement and aim. It fires every 0.1 seconds and explodes for 15 damage.',
+    'MARK III’s exit door opens after its explosion. Walk through it to return to the house.',
     'Wave 10 is the last wave except on level 12, which goes to wave 20.',
     'Wave 10 brings a bomber with a map-wide 50-damage bomb.',
     'At level 12 wave 20 the ship makes four moves, then self-destructs.',
@@ -3719,28 +3756,50 @@
     return selectedAbilityId === 'smg' && smgUnlocked ? 'smg' : 'shovel';
   }
 
+  function makeDungeonCop(id, x, y) {
+    return {
+      id,
+      x,
+      y,
+      hp: DUNGEON_COP_HP,
+      maxHp: DUNGEON_COP_HP,
+      stun: 0,
+      shootTimer: 0.8 + ((id * 37) % 80) / 45,
+      flash: 0,
+      alive: true,
+    };
+  }
+
   function makeDungeon() {
-    const cols = [300, 420, 540, 660];
-    const rows = [170, 270, 370, 470, 570];
-    const cops = [];
-    for (const x of cols) {
-      for (const y of rows) {
-        const id = cops.length;
-        cops.push({
-          id,
-          x,
-          y,
-          hp: DUNGEON_COP_HP,
-          maxHp: DUNGEON_COP_HP,
-          stun: 0,
-          shootTimer: 0.8 + ((id * 37) % 80) / 45,
-          flash: 0,
-          alive: true,
-        });
-      }
-    }
+    let nextDungeonCopId = 0;
+    const rooms = DUNGEON_ROOM_DEFS.map((def) => ({
+      ...def,
+      cops: def.cops.map(([x, y]) => makeDungeonCop(nextDungeonCopId++, x, y)),
+    }));
     const startX = 120;
-    const startY = 372;
+    const startY = DUNGEON_DOOR_Y;
+    const mecha = {
+      name: 'MARK III',
+      x: 700,
+      y: 382,
+      hp: DUNGEON_MECHA_HP,
+      maxHp: DUNGEON_MECHA_HP,
+      radius: DUNGEON_MECHA_RADIUS,
+      height: DUNGEON_MECHA_HEIGHT,
+      shootTimer: 0.8,
+      muzzleFlash: 0,
+      flash: 0,
+      active: false,
+      alive: true,
+      aim8: 4,
+      move8: 4,
+      moving: false,
+      strafeDir: 1,
+      explosionTimer: 0,
+      explosionAge: 0,
+      exploded: false,
+    };
+    if (rooms[rooms.length - 1]) rooms[rooms.length - 1].mecha = mecha;
     return {
       time: 0,
       weapon: dungeonWeapon(),
@@ -3755,26 +3814,18 @@
       swingAngle: 0,
       smgAmmo: DUNGEON_SMG_MAG,
       smgReload: 0,
-      cops,
+      roomIndex: 0,
+      rooms,
+      cops: rooms[0].cops,
+      doorOpen: false,
       bullets: [],
       shots: [],
       sparks: [],
-      mecha: {
-        x: 800,
-        y: 372,
-        hp: DUNGEON_MECHA_HP,
-        maxHp: DUNGEON_MECHA_HP,
-        radius: DUNGEON_MECHA_RADIUS,
-        shootTimer: 2.2,
-        muzzleFlash: 0,
-        flash: 0,
-        active: false,
-        alive: true,
-      },
+      mecha,
       hurtCooldown: 0,
       shake: 0,
       flash: 0,
-      stats: { copsDown: 0, shovelSwings: 0, shots: 0 },
+      stats: { copsDown: 0, shovelSwings: 0, shots: 0, mechaShots: 0 },
     };
   }
 
@@ -3808,8 +3859,7 @@
     startDungeon();
   }
 
-  function returnFromDungeon() {
-    if (state !== 'dungeonclear' && state !== 'dungeongameover') return;
+  function leaveDungeonToHouse() {
     clearInputs();
     dungeon = null;
     pausedFrom = null;
@@ -3825,6 +3875,43 @@
     showToast('You climb back out into the house.', 2200);
   }
 
+  function returnFromDungeon() {
+    if (state !== 'dungeongameover') return;
+    leaveDungeonToHouse();
+  }
+
+  function exitDungeonThroughDoor() {
+    if (!dungeon || state !== 'dungeon' || !dungeon.doorOpen) return;
+    leaveDungeonToHouse();
+  }
+
+  function enterDungeonRoom(index) {
+    const d = dungeon;
+    if (!d || !d.rooms[index]) return false;
+    d.roomIndex = index;
+    d.cops = d.rooms[index].cops;
+    d.doorOpen = false;
+    d.bullets = [];
+    d.shots = [];
+    d.sparks = [];
+    d.player.x = DUNGEON_LEFT + 76;
+    d.player.y = DUNGEON_DOOR_Y;
+    d.aim = { x: d.player.x + 230, y: d.player.y };
+    d.attackCooldown = 0;
+    d.swingTimer = 0;
+    d.hurtCooldown = 0;
+    if (d.rooms[index].boss) d.mecha.shootTimer = 0.8;
+    clearInputs();
+    const room = d.rooms[index];
+    showToast(
+      room.boss
+        ? `Room ${index + 1}/${d.rooms.length} — ${room.name}. MARK III is waiting.`
+        : `Room ${index + 1}/${d.rooms.length} — ${room.name}.`,
+      2300
+    );
+    return true;
+  }
+
   function openDungeonPauseOverlay() {
     const html = `
       <p class="overlay-kicker">Secret dungeon</p>
@@ -3838,26 +3925,6 @@
     mountOverlay(html, 'dungeon-pause');
   }
 
-  function openDungeonClearOverlay() {
-    const d = dungeon;
-    if (!d) return;
-    const html = `
-      <p class="overlay-kicker overlay-kicker--success">Secret dungeon cleared</p>
-      <h2 class="overlay-title overlay-title--sm" id="overlayTitle">Mecha down.<span class="title-line">The way back is open.</span></h2>
-      <p class="overlay-lead">The mecha collapses into a heap of teal armor. Whatever was behind that hidden door, it is quiet now.</p>
-      <div class="result-grid">
-        <div><span>Cops down</span><b>${d.stats.copsDown} / ${DUNGEON_COP_COUNT}</b></div>
-        <div><span>Weapon</span><b>${d.weapon === 'smg' ? 'SMG' : 'Shovel'}</b></div>
-        <div><span>Health left</span><b>${Math.max(0, Math.ceil(d.health))} / ${DUNGEON_HEALTH}</b></div>
-        <div class="result-total"><span>Dungeon</span><b>Cleared</b></div>
-      </div>
-      <div class="overlay-actions">
-        <button class="btn btn-primary" type="button" data-action="dungeon-return" data-primary>Return to the house</button>
-      </div>
-    `;
-    mountOverlay(html, 'dungeonclear');
-  }
-
   function openDungeonGameOverOverlay() {
     const html = `
       <p class="overlay-kicker overlay-kicker--danger">Secret dungeon</p>
@@ -3869,22 +3936,6 @@
       </div>
     `;
     mountOverlay(html, 'dungeongameover');
-  }
-
-  function finishDungeonClear() {
-    if (!dungeon || state !== 'dungeon') return;
-    state = 'dungeonclear';
-    dungeon.pointerHeld = false;
-    clearInputs();
-    syncTouchControls();
-    syncTopbar();
-    if (dungeon.mecha.alive) {
-      dungeon.mecha.alive = false;
-      dungeon.mecha.hp = 0;
-      spawnDungeonSparks(dungeon.mecha.x, dungeon.mecha.y - 30, '#8fe9e1', 26);
-    }
-    sfx.win();
-    openDungeonClearOverlay();
   }
 
   function failDungeon() {
@@ -3935,16 +3986,48 @@
     }
   }
 
+  function beginDungeonMechaDeath(m) {
+    if (!m || m.exploded) return;
+    m.alive = false;
+    m.hp = 0;
+    m.active = false;
+    m.moving = false;
+    m.shootTimer = 0;
+    m.explosionTimer = DUNGEON_MECHA_EXPLOSION_DELAY;
+    m.explosionAge = 0;
+    spawnDungeonSparks(m.x, m.y, '#8fe9e1', 28);
+  }
+
+  function explodeDungeonMecha() {
+    const d = dungeon;
+    if (!d) return;
+    const m = d.mecha;
+    if (!m || m.exploded) return;
+    m.exploded = true;
+    m.explosionTimer = 0;
+    m.explosionAge = 0;
+    spawnDungeonSparks(m.x, m.y, '#ffd166', 72);
+    spawnDungeonSparks(m.x, m.y, '#8fe9e1', 48);
+    d.shake = Math.max(d.shake, 26);
+    d.flash = Math.max(d.flash, 0.85);
+    sfx.carExplosion();
+    if (Math.hypot(d.player.x - m.x, d.player.y - m.y) <= DUNGEON_MECHA_EXPLOSION_RADIUS) {
+      d.hurtCooldown = 0;
+      hurtDungeonPlayer(DUNGEON_MECHA_EXPLOSION_DAMAGE);
+    }
+    if (d.roomIndex === d.rooms.length - 1) {
+      d.doorOpen = true;
+      showToast('MARK III destroyed — the exit door is open.', 2600);
+    }
+  }
+
   function damageDungeonMecha(amount) {
     const m = dungeon.mecha;
     if (!m.alive || m.hp <= 0) return;
     m.hp = Math.max(0, m.hp - amount);
     m.flash = 0.16;
-    spawnDungeonSparks(m.x - 20, m.y - 40, '#b5fff4', 8);
-    if (m.hp <= 0) {
-      m.alive = false;
-      sfx.carExplosion();
-    }
+    spawnDungeonSparks(m.x, m.y, '#b5fff4', 8);
+    if (m.hp <= 0) beginDungeonMechaDeath(m);
   }
 
   function dungeonShovelAttack(angle) {
@@ -3970,7 +4053,7 @@
       hits++;
     }
     const m = d.mecha;
-    if (m.alive && inCone(m.x, m.y, m.radius)) {
+    if (d.rooms[d.roomIndex].boss && m.alive && inCone(m.x, m.y, m.radius)) {
       damageDungeonMecha(DUNGEON_SHOVEL_DAMAGE);
       hits++;
     }
@@ -4019,7 +4102,7 @@
       if (t < hitDist) { hitDist = t; target = cop; targetKind = 'cop'; }
     }
     const m = d.mecha;
-    if (m.alive) {
+    if (d.rooms[d.roomIndex].boss && m.alive) {
       const t = rayCircleHit(p.x, p.y, dx, dy, m.x, m.y, m.radius);
       if (t < hitDist) { hitDist = t; target = m; targetKind = 'mecha'; }
     }
@@ -4078,6 +4161,11 @@
     d.shake = Math.max(d.shake, 7);
     sfx.hurt();
     if (d.health <= 0) failDungeon();
+  }
+
+  function dungeonDirection8(angle) {
+    const index = Math.round(angle / (Math.PI / 4)) % 8;
+    return (index + 8) % 8;
   }
 
   function updateDungeon(dt) {
@@ -4167,28 +4255,86 @@
     d.bullets = d.bullets.filter((bullet) => bullet.life > 0);
 
     const m = d.mecha;
-    if (m.alive) {
-      m.active = p.x > 560 || d.cops.every((cop) => !cop.alive);
-      m.shootTimer -= dt;
-      if (m.active && m.shootTimer <= 0) {
-        const originX = m.x - 86;
-        const originY = m.y - 132;
-        const base = Math.atan2(p.y - originY, p.x - originX);
-        for (const spread of [-0.17, 0, 0.17]) {
-          fireDungeonBullet(originX, originY, base + spread, DUNGEON_BULLET_SPEED * 0.9, DUNGEON_MECHA_BULLET_DAMAGE, 'mecha');
+    const room = d.rooms[d.roomIndex];
+    const bossRoom = !!(room && room.boss);
+    if (bossRoom && m.alive) {
+      m.active = true;
+      const dx = p.x - m.x;
+      const dy = p.y - m.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const aimAngle = Math.atan2(dy, dx);
+      m.aim8 = dungeonDirection8(aimAngle);
+      const want = DUNGEON_MECHA_KEEP_DISTANCE;
+      let moveAngle = null;
+      let moveSpeed = 0;
+      let strafing = false;
+      if (dist > want + 30) {
+        moveAngle = aimAngle;
+        moveSpeed = 64;
+      } else if (dist < want - 30) {
+        moveAngle = aimAngle + Math.PI;
+        moveSpeed = 52;
+      } else {
+        moveAngle = aimAngle + (Math.PI / 2) * m.strafeDir;
+        moveSpeed = 34;
+        strafing = true;
+      }
+      if (moveAngle !== null) {
+        const oldX = m.x;
+        const oldY = m.y;
+        m.x = clamp(m.x + Math.cos(moveAngle) * moveSpeed * dt, DUNGEON_LEFT + m.radius + 6, DUNGEON_RIGHT - m.radius - 6);
+        m.y = clamp(m.y + Math.sin(moveAngle) * moveSpeed * dt, DUNGEON_TOP + m.radius + 6, DUNGEON_BOTTOM - m.radius - 6);
+        const moved = Math.hypot(m.x - oldX, m.y - oldY);
+        if (moved > 0.001) {
+          m.moving = true;
+          m.move8 = dungeonDirection8(Math.atan2(m.y - oldY, m.x - oldX));
+        } else {
+          m.moving = false;
+          if (strafing) m.strafeDir *= -1;
         }
-        m.shootTimer = 1.65;
-        m.muzzleFlash = 0.16;
+      }
+      m.shootTimer -= dt;
+      let volleys = 0;
+      while (m.shootTimer <= 0 && volleys < 5) {
+        const shootAngle = m.aim8 * (Math.PI / 4);
+        const originX = m.x + Math.cos(shootAngle) * (m.radius + 6);
+        const originY = m.y + Math.sin(shootAngle) * (m.radius + 6);
+        fireDungeonBullet(originX, originY, shootAngle, DUNGEON_BULLET_SPEED, DUNGEON_MECHA_BULLET_DAMAGE, 'mecha');
+        d.stats.mechaShots++;
+        m.shootTimer += DUNGEON_MECHA_FIRE_INTERVAL;
+        volleys++;
+      }
+      if (volleys > 0) {
+        m.muzzleFlash = 0.09;
         sfx.gunshot();
       }
+    } else {
+      m.active = false;
+      m.moving = false;
+    }
+    if (!m.alive && !m.exploded) {
+      m.explosionTimer -= dt;
+      if (m.explosionTimer <= 0) explodeDungeonMecha();
+    }
+    if (m.exploded) m.explosionAge += dt;
+
+    if (!bossRoom && !d.doorOpen && d.cops.length > 0 && d.cops.every((cop) => !cop.alive)) {
+      d.doorOpen = true;
+      sfx.click();
+      showToast(`Room ${d.roomIndex + 1} clear — the door opens.`, 1900);
     }
 
     if (d.health <= 0) {
       failDungeon();
       return;
     }
-    if (m.hp <= 0) {
-      finishDungeonClear();
+
+    if (d.doorOpen && p.x >= DUNGEON_RIGHT - 62 && Math.abs(p.y - DUNGEON_DOOR_Y) < 58) {
+      if (d.roomIndex < d.rooms.length - 1) {
+        enterDungeonRoom(d.roomIndex + 1);
+      } else {
+        exitDungeonThroughDoor();
+      }
     }
   }
 
@@ -4196,6 +4342,11 @@
     ctx.fillStyle = '#080707';
     ctx.fillRect(0, 0, SCREEN_W, SCREEN_H);
 
+    const d = dungeon;
+    const room = d && d.rooms ? d.rooms[d.roomIndex] : null;
+    const floorTop = room ? room.floorTop : '#1c1815';
+    const floorBottom = room ? room.floorBottom : '#100e0d';
+    const accent = room ? room.accent : '#7ce6e1';
     const x = DUNGEON_LEFT;
     const y = DUNGEON_TOP;
     const w = DUNGEON_RIGHT - DUNGEON_LEFT;
@@ -4205,9 +4356,9 @@
     roundRectPath(ctx, x, y, w, h, 18);
     ctx.clip();
     const floor = ctx.createLinearGradient(x, y, x, y + h);
-    floor.addColorStop(0, '#1c1815');
-    floor.addColorStop(0.55, '#171412');
-    floor.addColorStop(1, '#100e0d');
+    floor.addColorStop(0, floorTop);
+    floor.addColorStop(0.55, floorTop);
+    floor.addColorStop(1, floorBottom);
     ctx.fillStyle = floor;
     ctx.fillRect(x, y, w, h);
     for (let row = 0; row * 48 < h; row++) {
@@ -4221,13 +4372,15 @@
         ctx.strokeRect(tileX + 0.5, tileY + 0.5, 47, 47);
       }
     }
-    // Faint bay marking under the mecha.
-    ctx.strokeStyle = 'rgba(124, 230, 225, 0.12)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([9, 8]);
-    roundRectPath(ctx, 710, 214, 190, 330, 22);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // Faint bay marking under the final-room walker.
+    if (room && room.boss) {
+      ctx.strokeStyle = 'rgba(124, 230, 225, 0.14)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([9, 8]);
+      roundRectPath(ctx, 700, 294, 220, 190, 22);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.restore();
 
     ctx.strokeStyle = '#3c3530';
@@ -4300,6 +4453,46 @@
         ctx.stroke();
       }
     }
+    drawDungeonDoor(t, accent);
+  }
+
+  function drawDungeonDoor(t, accent = '#7ce6e1') {
+    const d = dungeon;
+    if (!d || !d.doorOpen) return;
+    const finalDoor = d.roomIndex === d.rooms.length - 1;
+    const x = DUNGEON_RIGHT - 34;
+    const y = DUNGEON_DOOR_Y - 60;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(x + 18, y + 60, 4, x + 18, y + 60, 110);
+    glow.addColorStop(0, finalDoor ? 'rgba(255, 210, 110, 0.35)' : 'rgba(124, 230, 225, 0.3)');
+    glow.addColorStop(1, 'rgba(124, 230, 225, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x + 18, y + 60, 110, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    fillRoundRect(ctx, x - 5, y - 5, 36, 130, 10, '#211b17');
+    fillRoundRect(ctx, x, y, 26, 120, 7, finalDoor ? '#ffd36e' : accent);
+    fillRoundRect(ctx, x + 5, y + 6, 16, 108, 4, finalDoor ? '#fff4c7' : 'rgba(255,255,255,0.7)');
+    ctx.fillStyle = 'rgba(14, 18, 18, 0.78)';
+    for (let i = 0; i < 3; i++) {
+      const cy = y + 33 + i * 28;
+      ctx.beginPath();
+      ctx.moveTo(x + 20, cy - 10);
+      ctx.lineTo(x + 8, cy);
+      ctx.lineTo(x + 20, cy + 10);
+      ctx.lineTo(x + 20, cy + 4);
+      ctx.lineTo(x + 28, cy);
+      ctx.lineTo(x + 20, cy - 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = finalDoor ? '#fff2b8' : '#d7ffff';
+    ctx.font = `800 9px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(finalDoor ? 'EXIT' : 'NEXT', x + 13, y - 13);
   }
 
   function drawDungeonPlayer(d, t) {
@@ -4542,197 +4735,149 @@
 
   function drawDungeonMecha(m, t) {
     if (!m || !m.alive) return;
-    const bob = Math.sin(t * 1.8) * 2;
+    const aim8 = ((m.aim8 || 0) % 8 + 8) % 8;
+    const hull8 = m.moving ? (((m.move8 ?? aim8) % 8 + 8) % 8) : aim8;
+    const aimAngle = aim8 * Math.PI / 4;
+    const hullAngle = hull8 * Math.PI / 4;
+    const bob = Math.sin(t * 2.4) * 1.3;
+    const glow = m.active ? 0.95 : 0.55;
     ctx.save();
     ctx.translate(m.x, m.y + bob);
 
-    // Ground shadow.
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+    // Compact two-block-tall walker. Its hull and gun are quantized to the
+    // eight cardinal/diagonal sides.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
     ctx.beginPath();
-    ctx.ellipse(0, 143, 98, 22, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 40, 40, 11, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const armor = '#2e7373';
-    const armorLight = '#69aaa0';
-    const armorDark = '#163a3f';
-    const steel = '#3e4b4d';
-    const glow = m.active ? 0.95 : 0.55;
-
-    // Legs.
-    for (const side of [-1, 1]) {
-      const lx = side * 45;
-      const legGrad = ctx.createLinearGradient(lx - 25, 25, lx + 25, 140);
-      legGrad.addColorStop(0, '#326d6c');
-      legGrad.addColorStop(1, '#102a2f');
-      fillRoundRect(ctx, lx - 27, 27, 54, 66, 12, legGrad);
-      ctx.strokeStyle = '#0b171a';
-      ctx.lineWidth = 5;
-      roundRectPath(ctx, lx - 27, 27, 54, 66, 12);
-      ctx.stroke();
-      fillRoundRect(ctx, lx - 30, 18, 60, 23, 8, armorDark);
-      ctx.strokeStyle = '#0a1417';
-      ctx.lineWidth = 4;
-      roundRectPath(ctx, lx - 30, 18, 60, 23, 8);
-      ctx.stroke();
-      // Shin plates.
-      fillRoundRect(ctx, lx - 23, 84, 46, 45, 9, '#295f61');
-      ctx.strokeStyle = '#0b171a';
-      ctx.lineWidth = 4;
-      roundRectPath(ctx, lx - 23, 84, 46, 45, 9);
-      ctx.stroke();
-      fillRoundRect(ctx, lx - 36, 122, 72, 23, 9, steel);
-      ctx.strokeStyle = '#0a1215';
-      ctx.lineWidth = 4;
-      roundRectPath(ctx, lx - 36, 122, 72, 23, 9);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(147, 230, 220, 0.45)';
-      ctx.fillRect(lx - 16, 95, 32, 3);
-      ctx.fillStyle = '#0f2529';
-      ctx.fillRect(lx - 21, 53, 42, 7);
-    }
-
-    // Hips.
-    fillRoundRect(ctx, -43, 6, 86, 35, 12, armorDark);
-    ctx.strokeStyle = '#091315';
-    ctx.lineWidth = 4;
-    roundRectPath(ctx, -43, 6, 86, 35, 12);
-    ctx.stroke();
-    ctx.fillStyle = '#2e7373';
-    ctx.fillRect(-20, 18, 40, 11);
-
-    // Torso armor.
-    const chest = ctx.createLinearGradient(-75, -86, 70, 38);
-    chest.addColorStop(0, '#3f8e88');
-    chest.addColorStop(0.45, '#2c6f70');
-    chest.addColorStop(1, '#183c42');
-    ctx.fillStyle = chest;
-    ctx.strokeStyle = '#071317';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(-63, -76);
-    ctx.lineTo(63, -76);
-    ctx.lineTo(82, -25);
-    ctx.lineTo(62, 27);
-    ctx.lineTo(23, 39);
-    ctx.lineTo(-23, 39);
-    ctx.lineTo(-62, 27);
-    ctx.lineTo(-82, -25);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Chest plate highlights.
-    ctx.fillStyle = 'rgba(155, 235, 224, 0.18)';
-    ctx.beginPath();
-    ctx.moveTo(-58, -69);
-    ctx.lineTo(58, -69);
-    ctx.lineTo(67, -34);
-    ctx.lineTo(-67, -34);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#102c33';
-    ctx.strokeStyle = '#79c5b9';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-28, -57);
-    ctx.lineTo(28, -57);
-    ctx.lineTo(35, -43);
-    ctx.lineTo(-35, -43);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = `rgba(125, 245, 236, ${0.6 + glow * 0.3})`;
-    ctx.fillRect(-22, -52, 44, 3);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-    ctx.fillRect(-58, -16, 116, 2);
-
-    // Shoulder blocks.
-    for (const side of [-1, 1]) {
-      const sx = side * 85;
-      fillRoundRect(ctx, sx - 34, -80, 68, 60, 15, '#367c79');
-      ctx.strokeStyle = '#081418';
-      ctx.lineWidth = 5;
-      roundRectPath(ctx, sx - 34, -80, 68, 60, 15);
-      ctx.stroke();
-      fillRoundRect(ctx, sx - 26, -70, 52, 15, 6, 'rgba(149, 231, 220, 0.22)');
-      ctx.fillStyle = '#102e35';
-      ctx.fillRect(sx - 24, -34, 48, 7);
-      ctx.fillStyle = `rgba(110, 238, 234, ${glow})`;
-      ctx.beginPath();
-      ctx.arc(sx - 18, -23, 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Right arm and fist.
-    fillRoundRect(ctx, 70, -28, 34, 58, 13, '#265f60');
-    ctx.strokeStyle = '#091518';
-    ctx.lineWidth = 4;
-    roundRectPath(ctx, 70, -28, 34, 58, 13);
-    ctx.stroke();
-    fillRoundRect(ctx, 74, 26, 42, 44, 14, '#2c6d6c');
-    ctx.strokeStyle = '#081417';
-    ctx.lineWidth = 4;
-    roundRectPath(ctx, 74, 26, 42, 44, 14);
-    ctx.stroke();
-    ctx.fillStyle = '#132d33';
-    ctx.fillRect(83, 54, 24, 5);
-
-    // Left shoulder cannon.
     ctx.save();
-    ctx.translate(-87, -72);
-    ctx.rotate(-0.52);
-    fillRoundRect(ctx, -16, -46, 32, 64, 9, '#244f52');
-    ctx.strokeStyle = '#071316';
+    ctx.rotate(hullAngle);
+    for (const side of [-1, 1]) {
+      const walk = m.moving ? Math.sin(t * 13 + side * 1.7) * 3 : 0;
+      const legY = side * 27 + walk;
+      fillRoundRect(ctx, -16, legY - 9, 34, 18, 7, '#1e4a4f');
+      ctx.strokeStyle = '#081518';
+      ctx.lineWidth = 3;
+      roundRectPath(ctx, -16, legY - 9, 34, 18, 7);
+      ctx.stroke();
+      fillRoundRect(ctx, 12, legY - 6, 14, 12, 5, '#4b7b77');
+      ctx.strokeStyle = '#0a181b';
+      ctx.lineWidth = 2;
+      roundRectPath(ctx, 12, legY - 6, 14, 12, 5);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(147, 230, 220, 0.42)';
+      ctx.fillRect(-8, legY - 2, 16, 3);
+    }
+
+    const octagon = (radius) => {
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = Math.PI / 8 + i * Math.PI / 4;
+        const px = Math.cos(a) * radius;
+        const py = Math.sin(a) * radius;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    };
+    const chest = ctx.createLinearGradient(-32, -32, 32, 32);
+    chest.addColorStop(0, '#44978f');
+    chest.addColorStop(0.48, '#2d7071');
+    chest.addColorStop(1, '#163a40');
+    octagon(36);
+    ctx.fillStyle = chest;
+    ctx.fill();
+    ctx.strokeStyle = '#071317';
     ctx.lineWidth = 4;
-    roundRectPath(ctx, -16, -46, 32, 64, 9);
     ctx.stroke();
-    fillRoundRect(ctx, -10, -96, 20, 70, 7, '#6b8d8b');
-    ctx.strokeStyle = '#0c181b';
-    ctx.lineWidth = 3;
-    roundRectPath(ctx, -10, -96, 20, 70, 7);
+    octagon(25);
+    ctx.fillStyle = 'rgba(11, 40, 45, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = '#78cfc3';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
-    fillRoundRect(ctx, -12, -123, 24, 34, 7, '#39494a');
-    ctx.strokeStyle = '#0a1314';
-    ctx.lineWidth = 3;
-    roundRectPath(ctx, -12, -123, 24, 34, 7);
-    ctx.stroke();
-    ctx.fillStyle = `rgba(255, 196, 91, ${m.muzzleFlash > 0 ? 0.95 : 0.35})`;
+    ctx.fillStyle = '#0c2429';
+    fillRoundRect(ctx, -8, -7, 16, 14, 5, '#0c2429');
+    ctx.fillStyle = `rgba(129, 245, 236, ${glow})`;
+    ctx.fillRect(-5, -3, 10, 3);
+    ctx.fillStyle = 'rgba(155, 235, 224, 0.28)';
     ctx.beginPath();
-    ctx.arc(0, -125, 8, 0, Math.PI * 2);
+    ctx.moveTo(31, 0);
+    ctx.lineTo(24, -7);
+    ctx.lineTo(24, 7);
+    ctx.closePath();
     ctx.fill();
     ctx.restore();
 
-    // Head and radar dish.
-    fillRoundRect(ctx, -18, -111, 36, 32, 8, '#2b6666');
+    ctx.save();
+    ctx.rotate(aimAngle);
+    fillRoundRect(ctx, -12, -11, 28, 22, 8, '#2b6666');
     ctx.strokeStyle = '#071316';
-    ctx.lineWidth = 4;
-    roundRectPath(ctx, -18, -111, 36, 32, 8);
-    ctx.stroke();
-    ctx.fillStyle = '#07171b';
-    ctx.fillRect(-14, -99, 28, 10);
-    ctx.fillStyle = `rgba(129, 245, 236, ${glow})`;
-    ctx.fillRect(-11, -96, 22, 3);
-    ctx.strokeStyle = '#7b9693';
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(0, -111);
-    ctx.lineTo(0, -128);
+    roundRectPath(ctx, -12, -11, 28, 22, 8);
     ctx.stroke();
-    ctx.fillStyle = '#9fb4b1';
-    ctx.beginPath();
-    ctx.arc(0, -130, 5.5, Math.PI, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffe9a7';
-    ctx.beginPath();
-    ctx.arc(0, -132, 2, 0, Math.PI * 2);
-    ctx.fill();
+    fillRoundRect(ctx, 12, -6, 32, 12, 5, '#5d8582');
+    ctx.strokeStyle = '#0a181b';
+    ctx.lineWidth = 2.4;
+    roundRectPath(ctx, 12, -6, 32, 12, 5);
+    ctx.stroke();
+    fillRoundRect(ctx, 42, -8, 10, 16, 4, '#39494a');
+    ctx.strokeStyle = '#0a1314';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, 42, -8, 10, 16, 4);
+    ctx.stroke();
+    if (m.muzzleFlash > 0) {
+      const flash = ctx.createRadialGradient(50, 0, 1, 50, 0, 24);
+      flash.addColorStop(0, 'rgba(255, 248, 196, 0.95)');
+      flash.addColorStop(0.35, 'rgba(255, 190, 75, 0.75)');
+      flash.addColorStop(1, 'rgba(255, 120, 30, 0)');
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = flash;
+      ctx.beginPath();
+      ctx.arc(50, 0, 24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
 
     if (m.flash > 0) {
       ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = `rgba(195, 255, 249, ${Math.min(0.35, m.flash * 2.4)})`;
       ctx.beginPath();
-      ctx.ellipse(0, -34, 102, 118, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 48, 48, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = 'rgba(180, 255, 246, 0.86)';
+    ctx.font = `800 9px ${FONT_MONO}`;
+    ctx.fillText(m.name || 'MARK III', 0, -52);
+    ctx.restore();
+  }
+
+  function drawDungeonMechaExplosion(d) {
+    const m = d.mecha;
+    if (!m || !m.exploded || m.explosionAge > 0.8) return;
+    const k = clamp(m.explosionAge / 0.8, 0, 1);
+    const alpha = 1 - k;
+    const radius = DUNGEON_MECHA_EXPLOSION_RADIUS * (0.35 + 0.65 * Math.sqrt(k));
+    ctx.save();
+    ctx.translate(m.x, m.y);
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, radius * 1.15);
+    glow.addColorStop(0, `rgba(255, 255, 224, ${0.95 * alpha})`);
+    glow.addColorStop(0.28, `rgba(255, 202, 98, ${0.78 * alpha})`);
+    glow.addColorStop(0.65, `rgba(255, 107, 45, ${0.34 * alpha})`);
+    glow.addColorStop(1, 'rgba(255, 80, 30, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius * 1.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255, 251, 226, ${0.9 * alpha})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -4893,6 +5038,7 @@
     const healthRatio = clamp(d.health / d.maxHealth, 0, 1);
     const aliveCops = d.cops.filter((cop) => cop.alive).length;
     const m = d.mecha;
+    const room = d.rooms[d.roomIndex];
     ctx.save();
     ctx.fillStyle = 'rgba(7, 6, 7, 0.94)';
     ctx.fillRect(0, 0, SCREEN_W, 72);
@@ -4911,7 +5057,7 @@
     ctx.fillStyle = 'rgba(255, 227, 190, 0.62)';
     ctx.font = `700 9px ${FONT_MONO}`;
     const houseNo = currentLevel ? pad2(currentLevel.number) : '—';
-    ctx.fillText(`HOUSE ${houseNo} · MECHA BAY`, 24, 42);
+    ctx.fillText(`HOUSE ${houseNo} · ROOM ${d.roomIndex + 1}/${d.rooms.length} · ${room.name.toUpperCase()}`, 24, 42);
 
     fillRoundRect(ctx, 24, 49, 220, 11, 5.5, 'rgba(255, 255, 255, 0.12)');
     fillRoundRect(ctx, 24, 49, 220 * healthRatio, 11, 5.5, healthRatio <= 0.25 ? '#ff5a3d' : '#ffb347');
@@ -4931,18 +5077,27 @@
     ctx.fillText(weaponText, 936, 26);
     ctx.fillStyle = 'rgba(255, 227, 190, 0.7)';
     ctx.font = `700 10px ${FONT_MONO}`;
-    ctx.fillText(`COPS ${aliveCops} / ${DUNGEON_COP_COUNT}`, 936, 44);
+    ctx.fillText(`ROOM ${d.roomIndex + 1}/${d.rooms.length} · COPS ${aliveCops}`, 936, 44);
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255, 234, 204, 0.62)';
-    ctx.font = `700 9px ${FONT_MONO}`;
-    ctx.fillText('MECHA', 490, 18);
-    const mechaRatio = clamp(m.hp / m.maxHp, 0, 1);
-    fillRoundRect(ctx, 390, 25, 200, 10, 5, 'rgba(255, 255, 255, 0.12)');
-    fillRoundRect(ctx, 390, 25, 200 * mechaRatio, 10, 5, m.hp <= 0 ? '#666' : '#6ee3dc');
-    ctx.fillStyle = 'rgba(255, 234, 204, 0.55)';
-    ctx.font = `700 9px ${FONT_MONO}`;
-    ctx.fillText(m.hp > 0 ? `${Math.ceil(m.hp)}/${m.maxHp}` : 'DOWN', 490, 55);
+    if (room.boss) {
+      ctx.fillStyle = 'rgba(255, 234, 204, 0.62)';
+      ctx.font = `700 9px ${FONT_MONO}`;
+      ctx.fillText(m.name || 'MARK III', 490, 18);
+      const mechaRatio = clamp(m.hp / m.maxHp, 0, 1);
+      fillRoundRect(ctx, 390, 25, 200, 10, 5, 'rgba(255, 255, 255, 0.12)');
+      fillRoundRect(ctx, 390, 25, 200 * mechaRatio, 10, 5, m.hp <= 0 ? '#666' : '#6ee3dc');
+      ctx.fillStyle = 'rgba(255, 234, 204, 0.55)';
+      ctx.font = `700 9px ${FONT_MONO}`;
+      ctx.fillText(m.hp > 0 ? `${Math.ceil(m.hp)}/${m.maxHp}` : 'DOWN', 490, 55);
+    } else {
+      ctx.fillStyle = 'rgba(255, 234, 204, 0.62)';
+      ctx.font = `700 9px ${FONT_MONO}`;
+      ctx.fillText(`ROOM ${d.roomIndex + 1} / ${d.rooms.length}`, 490, 22);
+      ctx.fillStyle = '#ffeccc';
+      ctx.font = `800 12px ${FONT_BODY}`;
+      ctx.fillText(room.name.toUpperCase(), 490, 43);
+    }
     ctx.restore();
 
     ctx.save();
@@ -4967,7 +5122,10 @@
     drawDungeonRoom(t);
     drawDungeonBullets(d);
     for (const cop of d.cops) drawDungeonCop(cop, d, t);
-    drawDungeonMecha(d.mecha, t);
+    if (d.rooms[d.roomIndex].boss) {
+      drawDungeonMecha(d.mecha, t);
+      drawDungeonMechaExplosion(d);
+    }
     drawDungeonPlayer(d, t);
     drawDungeonSlash(d, t);
     drawDungeonShots(d);
@@ -5693,7 +5851,7 @@
       drawEnding(t);
       return;
     }
-    if (dungeon && (state === 'dungeon' || state === 'dungeonclear' || state === 'dungeongameover'
+    if (dungeon && (state === 'dungeon' || state === 'dungeongameover'
       || (state === 'paused' && pausedFrom === 'dungeon'))) {
       drawDungeon(t);
       return;
@@ -6695,7 +6853,7 @@
       returnToMainMenu();
     } else if (action === 'newrun' && state === 'gameover') {
       startNewRun();
-    } else if (action === 'dungeon-return' && (state === 'dungeonclear' || state === 'dungeongameover')) {
+    } else if (action === 'dungeon-return' && state === 'dungeongameover') {
       returnFromDungeon();
     } else if (action === 'dungeon-retry' && state === 'dungeongameover') {
       retryDungeon();
@@ -10603,7 +10761,7 @@
       updateDungeon(dt);
       return;
     }
-    if (state === 'dungeonclear' || state === 'dungeongameover') return;
+    if (state === 'dungeongameover') return;
     updateCamera(dt);
     updateEffects(dt);
 
@@ -10811,7 +10969,15 @@
             dungeonSmgReload: DUNGEON_SMG_RELOAD,
             dungeonCopCount: DUNGEON_COP_COUNT,
             dungeonCopHp: DUNGEON_COP_HP,
+            dungeonRoomCount: DUNGEON_ROOM_DEFS.length,
+            dungeonDoorY: DUNGEON_DOOR_Y,
             dungeonMechaHp: DUNGEON_MECHA_HP,
+            dungeonMechaRadius: DUNGEON_MECHA_RADIUS,
+            dungeonMechaHeight: DUNGEON_MECHA_HEIGHT,
+            dungeonMechaFireInterval: DUNGEON_MECHA_FIRE_INTERVAL,
+            dungeonMechaExplosionDamage: DUNGEON_MECHA_EXPLOSION_DAMAGE,
+            dungeonMechaExplosionRadius: DUNGEON_MECHA_EXPLOSION_RADIUS,
+            dungeonMechaExplosionDelay: DUNGEON_MECHA_EXPLOSION_DELAY,
             policeFinalLevel: POLICE_FINAL_LEVEL,
             policeWaveLimitDefault: POLICE_WAVE_LIMIT_DEFAULT,
             policeWaveLimitFinal: POLICE_WAVE_LIMIT_FINAL,
@@ -10955,6 +11121,12 @@
             weapon: dungeon.weapon,
             health: dungeon.health,
             maxHealth: dungeon.maxHealth,
+            roomIndex: dungeon.roomIndex,
+            roomCount: dungeon.rooms.length,
+            roomName: dungeon.rooms[dungeon.roomIndex].name,
+            doorOpen: dungeon.doorOpen,
+            doorY: DUNGEON_DOOR_Y,
+            rooms: dungeon.rooms.map((room) => ({ name: room.name, boss: !!room.boss, copsAlive: room.cops.filter((cop) => cop.alive).length })),
             player: {
               x: dungeon.player.x,
               y: dungeon.player.y,
@@ -10979,13 +11151,22 @@
             })),
             bullets: dungeon.bullets.length,
             mecha: {
+              name: dungeon.mecha.name,
               x: dungeon.mecha.x,
               y: dungeon.mecha.y,
               hp: dungeon.mecha.hp,
               maxHp: dungeon.mecha.maxHp,
               radius: dungeon.mecha.radius,
+              height: dungeon.mecha.height,
               active: dungeon.mecha.active,
               alive: dungeon.mecha.alive,
+              aim8: dungeon.mecha.aim8,
+              move8: dungeon.mecha.move8,
+              moving: dungeon.mecha.moving,
+              exploded: dungeon.mecha.exploded,
+              explosionTimer: dungeon.mecha.explosionTimer,
+              explosionAge: dungeon.mecha.explosionAge,
+              fireInterval: DUNGEON_MECHA_FIRE_INTERVAL,
             },
             stats: { ...dungeon.stats },
           } : null,
@@ -11169,6 +11350,21 @@
       dig(x, y) {
         return debugDig(x, y);
       },
+      startDungeon() {
+        if (!currentLevel || (state !== 'playing' && state !== 'fuse')) return false;
+        startDungeon();
+        return state === 'dungeon';
+      },
+      dungeonGotoRoom(index) {
+        if (!dungeon || state !== 'dungeon') return false;
+        const roomIndex = clamp(Math.round(Number(index) || 0), 0, dungeon.rooms.length - 1);
+        return enterDungeonRoom(roomIndex);
+      },
+      dungeonClearCops() {
+        if (!dungeon || state !== 'dungeon') return false;
+        for (const cop of dungeon.cops) cop.alive = false;
+        return true;
+      },
       dungeonAttack() {
         return dungeonAttack();
       },
@@ -11206,8 +11402,9 @@
         if (!dungeon) return null;
         const next = Number(value);
         if (!Number.isFinite(next)) return dungeon.mecha.hp;
+        const wasAlive = dungeon.mecha.alive;
         dungeon.mecha.hp = clamp(Math.round(next), 0, dungeon.mecha.maxHp);
-        if (dungeon.mecha.hp <= 0) dungeon.mecha.alive = false;
+        if (dungeon.mecha.hp <= 0 && wasAlive) beginDungeonMechaDeath(dungeon.mecha);
         return dungeon.mecha.hp;
       },
       setHealth(value) {
