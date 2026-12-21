@@ -9,11 +9,11 @@
   // Constants
   // -------------------------------------------------------------------------
 
-  const COLS = 1000;
-  const WIDE_COLS = 2000;
+  const COLS = 2000;
+  const WIDE_COLS = 4000;
   const WIDE_LEVEL_START = 6;
-  const ROWS = 18;
-  const TILE = 40;
+  const ROWS = 36;
+  const TILE = 20;
   const W = COLS * TILE;
   const H = ROWS * TILE;
   // The canvas backing store is fixed at 960x720 (see index.html). The camera
@@ -28,42 +28,50 @@
   const CAMERA_LEFT_BIAS = 14;
   const CAMERA_FOLLOW_RATE = 18;
   const SKY_H = 120;
-  const GROUND_ROW = 3;
-  // Leave ten blocks of diggable ground behind the start, away from the house.
-  const BACKWARD_BLOCKS = 10;
+  const GROUND_ROW = 6;
+  // Leave twenty small blocks of diggable ground behind the start, away from
+  // the house. This is the old ten-block lane at the finer grid resolution.
+  const BACKWARD_BLOCKS = 20;
   const START_COL = 1 + BACKWARD_BLOCKS;
   const START_ROW = GROUND_ROW;
   // The house waits at the far right end of the map, with a little open ground
   // on the other side of it. The long tunnel from the entrance is the point.
-  const HOUSE_END_MARGIN = 6;
+  const HOUSE_END_MARGIN = 12;
   const LEVEL_SELECT_COUNT = 12;
   const MAX_HEALTH = 50;
+  // The drawn worker is about 36 px tall and 26.8 px wide at scale 1.
+  // These factors make the body 1.3 small blocks tall and 0.8 wide.
+  const PLAYER_WIDTH_BLOCKS = 0.8;
+  const PLAYER_HEIGHT_BLOCKS = 1.3;
+  const PLAYER_SCALE_X = 0.6;
+  const PLAYER_SCALE_Y = 0.72;
   const BULLET_DAMAGE = 1;
   const BLAST_SELF_DAMAGE = 10;
   const GOLD_COIN_VALUE = 1;
   const DIAMOND_COIN_VALUE = 2;
   const DEMOLITION_COIN_BONUS = 5;
   const FUSE_TIME = 5.5;
-  const BLAST_RADIUS = 4.25;
+  const BLAST_RADIUS = 8.5;
   const BLAST_RADIUS_PX = BLAST_RADIUS * TILE;
-  // The original mole-era pace: 0.09s through old tunnel, 0.135s to dig a block.
-  const WALK_TIME = 0.09;
-  const DIG_TIME = 0.135;
+  // The finer grid halves the physical step distance, so the per-cell times
+  // halve to preserve the original walking and digging speed.
+  const WALK_TIME = 0.045;
+  const DIG_TIME = 0.0675;
   const EXPLOSION_DELAY = 2.35;
   // Level 2+ surveillance. Cameras scan the top six underground rows within
   // six blocks of their post; seeing the player calls the police immediately.
   // The alert bar is full only while the camera has the player in view.
-  const CAMERA_FIRST_COL = 50;
-  const CAMERA_SPACING = 100;
+  const CAMERA_FIRST_COL = 100;
+  const CAMERA_SPACING = 200;
   // Horizontal half-width. Height/depth stays CAMERA_SCAN_DEPTH.
-  const CAMERA_SCAN_RADIUS = 6;
-  const CAMERA_SCAN_DEPTH = 6;
-  const CAMERA_HOUSE_CLEARANCE = 12;
+  const CAMERA_SCAN_RADIUS = 12;
+  const CAMERA_SCAN_DEPTH = 12;
+  const CAMERA_HOUSE_CLEARANCE = 24;
   // Cameras slow both walking through old tunnel and digging new soil.
   const CAMERA_SLOW_FACTOR = 0.75;
   // Level 4+ ground sensors cover the other half of the underground. Their
   // secondary suspicion halo is rows 9-17 within six columns; the inner pulse
-  // lane is two blocks smaller in both directions (radius 4, rows 10-16).
+  // lane is four small blocks smaller in both directions (radius 8, rows 20-33).
   // Sensors survive detection and only break when the player mines their cell.
   const SENSOR_FIRST_COL = CAMERA_FIRST_COL + CAMERA_SPACING / 2;
   const SENSOR_START_ROW = GROUND_ROW + CAMERA_SCAN_DEPTH;
@@ -71,33 +79,35 @@
   const SENSOR_HOUSE_CLEARANCE = CAMERA_HOUSE_CLEARANCE;
   const SENSOR_SUSPICION_RADIUS = CAMERA_SCAN_RADIUS;
   const SENSOR_SUSPICION_END_ROW = ROWS - 1;
-  const SENSOR_PULSE_RADIUS = SENSOR_SUSPICION_RADIUS - 2;
-  const SENSOR_PULSE_START_ROW = SENSOR_START_ROW + 1;
-  const SENSOR_PULSE_END_ROW = SENSOR_SUSPICION_END_ROW - 1;
+  const SENSOR_PULSE_RADIUS = SENSOR_SUSPICION_RADIUS - 4;
+  const SENSOR_PULSE_START_ROW = SENSOR_START_ROW + 2;
+  const SENSOR_PULSE_END_ROW = ROWS - 3;
   const SENSOR_PULSE_SLOW_FACTOR = 0.75;
   const SENSOR_SUSPICION_SECONDS = 2;
   const SENSOR_SUSPICION_DRAIN_RATE = 0.10;
-  // Level 4+ water pipes: solid 2x2/3x3 blocks, two mining ticks to burst.
+  // Level 4+ water pipes: solid 4x4/6x6 small blocks, two mining ticks to burst.
   // A burst flushes the player through soil toward the nearest surveillance
   // device, stopping at stone. Big 3x3 pipes also cause dirty water.
   const PIPE_MIN_LEVEL = 4;
   const PIPE_HITS_TO_BREAK = 2;
   const ROCK_MINING_TICKS = 5;
-  const DIRTY_WATER_BLOCKS = 20;
-  // Hidden 2x2 dungeon doors appear once per house from house 6 onward. They
-  // must sit in the bottom five rows, at least 50 empty blocks from the house,
-  // and cannot occupy rock, pipe, loot, sensor, or weak-spot cells.
+  const DIRTY_WATER_BLOCKS = 40;
+  // Hidden 4x4 dungeon doors appear once per house from house 6 onward. They
+  // must sit in the bottom ten rows, at least 100 empty small blocks from the
+  // house, and cannot occupy rock, pipe, loot, sensor, or weak-spot cells.
   const DOOR_MIN_LEVEL = 6;
-  const DOOR_SIZE = 2;
-  const DOOR_BOTTOM_LAYERS = 5;
-  const DOOR_HOUSE_CLEARANCE = 50;
+  const DOOR_SIZE = 4;
+  const DOOR_BOTTOM_LAYERS = 10;
+  const DOOR_HOUSE_CLEARANCE = 100;
   // In houses 06+, the single hidden door sits at the far end of the new
-  // backward area, with a clear two-column shaft running down to it.
-  const BACKWARD_DOOR_X = 1;
-  const BACKWARD_DOOR_Y = ROWS - 3;
+  // backward area, with a clear four-block shaft running down to it.
+  const BACKWARD_DOOR_X = 2;
+  const BACKWARD_DOOR_Y = ROWS - 6;
 
-  // Secret dungeon arena. A 2x2 hidden door opens into a five-room gauntlet,
+  // Secret dungeon arena. A 4x4 hidden door opens into a five-room gauntlet,
   // ending in the MARK III walker's Mecha Bay and an explosion-opened exit.
+  // The dungeon is pixel-scaled, not part of the house's block grid.
+  const DUNGEON_TILE = 40;
   const DUNGEON_LEFT = 44;
   const DUNGEON_TOP = 76;
   const DUNGEON_RIGHT = 916;
@@ -105,7 +115,7 @@
   const DUNGEON_PLAYER_SPEED = 176;
   const DUNGEON_PLAYER_RADIUS = 16;
   const DUNGEON_HEALTH = 50;
-  const DUNGEON_SHOVEL_RANGE = TILE * 1.5;
+  const DUNGEON_SHOVEL_RANGE = DUNGEON_TILE * 1.5;
   const DUNGEON_SHOVEL_HALF_ANGLE = (7.5 * Math.PI) / 180;
   const DUNGEON_SHOVEL_COOLDOWN = 0.38;
   const DUNGEON_SHOVEL_DAMAGE = 1;
@@ -121,10 +131,10 @@
   const DUNGEON_COP_SHOOT_INTERVAL = 1.7;
   const DUNGEON_MECHA_HP = 64;
   const DUNGEON_MECHA_RADIUS = 42;
-  const DUNGEON_MECHA_HEIGHT = TILE * 2;
+  const DUNGEON_MECHA_HEIGHT = DUNGEON_TILE * 2;
   const DUNGEON_MECHA_FIRE_INTERVAL = 0.1;
   const DUNGEON_MECHA_EXPLOSION_DAMAGE = 15;
-  const DUNGEON_MECHA_EXPLOSION_RADIUS = TILE * 4;
+  const DUNGEON_MECHA_EXPLOSION_RADIUS = DUNGEON_TILE * 4;
   const DUNGEON_MECHA_EXPLOSION_DELAY = 0.55;
   const DUNGEON_MECHA_KEEP_DISTANCE = 220;
   const DUNGEON_BULLET_SPEED = 215;
@@ -180,14 +190,14 @@
   const SHIP_LASER_SECONDS = 5;
   const SHIP_LASER_DPS = 3;
   const SHIP_LASER_SPEED = (TILE / WALK_TIME) * 0.82;
-  const SHIP_LASER_HALF_WIDTH = TILE * 0.8;
-  const WALKER_SIZE = 2;
+  const SHIP_LASER_HALF_WIDTH = TILE * 1.6;
+  const WALKER_SIZE = 4;
   const WALKER_MARK1_HP = 12;
   const WALKER_MARK2_HP = 18;
-  const WALKER_MOVE_INTERVAL = 0.55;
+  const WALKER_MOVE_INTERVAL = 0.275;
   const WALKER_MARK1_FIRE_INTERVAL = 0.95;
   const WALKER_MARK2_FIRE_INTERVAL = 0.36;
-  const WALKER_FIRE_RANGE = 12;
+  const WALKER_FIRE_RANGE = 24;
   const ENDING_EXPLOSION_TIME = 0.8;
   const ENDING_BLACKOUT_TIME = 10;
   const ENDING_JAIL_TIME = 2.2;
@@ -206,23 +216,24 @@
   const SMG_TRACER_LIFE = 0.12;
   const SMG_TRACER_COLOR = '#fff36a';
   const SMG_MAG_SIZE = 14;
-  const SMG_RELOAD_BLOCKS = 25;
+  const SMG_RELOAD_BLOCKS = 50;
   // House shovel: melee weapon and digging implement. Digging is gated behind
   // the attack button; holding attack + a direction digs at the normal pace.
-  const HOUSE_SHOVEL_DIAGONAL_BLOCKS = 0.85;
+  // Preserve the old 48px reach physically after the grid split.
+  const HOUSE_SHOVEL_DIAGONAL_BLOCKS = 1.7;
   const HOUSE_SHOVEL_RANGE = TILE * Math.SQRT2 * HOUSE_SHOVEL_DIAGONAL_BLOCKS;
   const HOUSE_SHOVEL_HALF_ANGLE = (10 * Math.PI) / 180;
-  const HOUSE_SHOVEL_COOLDOWN = DIG_TIME;
+  const HOUSE_SHOVEL_COOLDOWN = 0.135;
   const HOUSE_SHOVEL_SWING_TIME = 0.17;
   const HOUSE_SHOVEL_DAMAGE = 1;
   const HOUSE_SHOVEL_STUN = 2.0;
   const HOUSE_SHOVEL_DIG_DEPTH = 3;
-  const COP_SIGHT_RANGE = 9;
-  const COP_DIG_TIME = 0.24;
-  const COP_WALK_TIME = 0.12;
+  const COP_SIGHT_RANGE = 18;
+  const COP_DIG_TIME = 0.12;
+  const COP_WALK_TIME = 0.06;
   const COP_SHOT_DELAY = 0.55;
   const COP_SHOT_INTERVAL = 0.2;
-  const COP_CHARGE_REACH = 10;
+  const COP_CHARGE_REACH = 20;
   const COP_CHARGE_FUSE = 0.85;
   const COP_CHARGE_COOLDOWN = 4;
   // Wave 5 is the SWAT wave: a 15-HP van deploys four 15-HP SWAT officers.
@@ -233,7 +244,7 @@
   const SWAT_OFFICER_DPS = 8;
   const SWAT_SHOT_INTERVAL = 1 / SWAT_OFFICER_DPS;
   const SWAT_VAN_HP = 15;
-  const SWAT_VAN_HIT_RADIUS = TILE * 1.2;
+  const SWAT_VAN_HIT_RADIUS = TILE * 2.4;
   const HELI_FOLLOW_RATE = 6;
   // The chopper sits slightly right of the player. Its turret rests at a
   // 45-degree down-left angle and can swivel 15 degrees either way.
@@ -259,14 +270,14 @@
   const POLICE_HIT_FEEDBACK_COOLDOWN = 0.12;
   // Police cars drive in from off-screen, then rest on the surface until the
   // tile under them is dug out. Two blocks of falling sets them off.
-  const CAR_DRIVE_SPEED = TILE * 6;
-  const CAR_APPROACH_DISTANCE = TILE * 12;
+  const CAR_DRIVE_SPEED = TILE * 12;
+  const CAR_APPROACH_DISTANCE = TILE * 24;
   const CAR_FALL_ACCEL = 900;
-  const CAR_FALL_EXPLODE_DISTANCE = TILE * 2;
-  const CAR_STOP_DISTANCE = 10;
+  const CAR_FALL_EXPLODE_DISTANCE = TILE * 4;
+  const CAR_STOP_DISTANCE = 20;
   // Terrain is rendered lazily in small chunks instead of one 40,000px canvas.
-  const CHUNK_COLS = 8;
-  const CHUNK_ROWS = 8;
+  const CHUNK_COLS = 16;
+  const CHUNK_ROWS = 16;
   const CHUNK_W = CHUNK_COLS * TILE;
   const CHUNK_H = CHUNK_ROWS * TILE;
   const CHUNK_CACHE_LIMIT = 36;
@@ -277,8 +288,9 @@
   const SAVE_LEVELS_UNLOCKED = 'bombthehouse.levels-unlocked.v1';
 
   const TARGET_COUNTS = [1];
+  const TARGET_SIZE = 2;
   const TARGET_ROWS = {
-    1: [9],
+    1: [18],
   };
 
   const DIRS = {
@@ -396,7 +408,8 @@
     'Rocks take five shovel hits to crack.',
     'Hold the attack button to dig; moving alone only follows open tunnel.',
     'The shovel deals 1 damage, stuns officers for 2 seconds, and digs adjacent dirt in any of 8 directions, including diagonally.',
-    'The 20-degree white wedge is the shovel hitbox; it reaches about 0.85 of a diagonal block.',
+    'The 20-degree white wedge is the shovel hitbox; it keeps its old reach of about 48px after the block split.',
+    'Each old block is now four smaller blocks. The worker is 1.3 smaller blocks tall and 0.8 wide.',
     'Cameras watch yellow tiles and slow you. Dig under a post to knock one down.',
     'Gold is worth 1 coin and diamonds 2 coins when the house falls.',
     'Every successful demolition adds 5 bonus coins to your bank.',
@@ -408,7 +421,7 @@
     'Cameras spot you instantly and call the cops. Intact cameras shorten the first response; backup waves are every 45 seconds.',
     'Cops shoot on sight. Each hit costs 1 health.',
     'Wave 5 brings a 15-HP S.W.E.T. van and four 15-HP SWAT officers.',
-    'Police cars and the S.W.E.T. van now stop 10 blocks ahead of you.',
+    'Police cars and the S.W.E.T. van stop 20 smaller blocks ahead of you.',
     'Each SWAT officer fires 8 damage per second.',
     'Shoot the S.W.E.T. van with the SMG to destroy it and stun the whole squad.',
     'The police helicopter needs one continuous second of direct line of sight before its gatling can fire.',
@@ -416,18 +429,18 @@
     'Level 4+ introduces water pipes and buried ground sensors. Sensors watch the lower half; cameras watch the upper half.',
     'Breaking a water pipe takes two mining ticks. The burst tears through soil but not stone.',
     'A pipe burst pulls you toward the nearest camera or sensor but stops outside its detection range.',
-    'A 3x3 water pipe splashes dirty water on you: walking and digging are slower for the next 20 blocks.',
+    'A 6x6 water pipe (the old 3x3 size) splashes dirty water on you: walking and digging are slower for the next 40 smaller blocks.',
     'Ground sensor pulses slow you in the bright inner band.',
     "A ground sensor's wider yellow halo builds suspicion; at 100% it calls the police.",
     'Ground sensors only break when you mine their block.',
     'The Sub machine gun costs 100 coins to unlock in the Arsenal. Once bought, it is selected automatically — press 1 to equip it in a run.',
-    'The SMG starts unequipped each house. It cannot reload while equipped — mine 25 blocks while it is unequipped to reload it.',
+    'The SMG starts unequipped each house. It cannot reload while equipped — mine 50 smaller blocks while it is unequipped to reload it.',
     'Equipping the SMG resets any blocks-mined reload progress you had built up while it was unequipped.',
     'SMG shots are hitscan — officer damage lands on the same frame as the yellow beam.',
     'SMG beams keep going past your cursor until they hit a solid block, the map edge, or an officer. They cannot pass through blocks.',
     'Clear a house to unlock the next one in the level picker. House 01 is open from the start.',
-    'You can dig 10 blocks behind the start, away from the house.',
-    'From house 6, the hidden 2x2 door is at the far end of that back area, in the bottom rows.',
+    'You can dig 20 smaller blocks behind the start, away from the house.',
+    'From house 6, the hidden 4x4 door is at the far end of that back area, in the bottom rows.',
     'Dig a hidden door out and press Space to enter the secret dungeon.',
     'The dungeon shovel deals 1 damage and stuns every cop in a 15-degree, 1.5-block cone.',
     'The secret dungeon has five rooms; clear a room to open its door.',
@@ -436,7 +449,7 @@
     'Wave 10 is the last wave except on level 12, which goes to wave 20.',
     'Wave 10 brings a bomber with a map-wide 50-damage bomb.',
     'At level 12 wave 20 the ship makes four moves, then self-destructs.',
-    'Mark II walkers are two blocks tall, mine two per step, and fire faster.',
+    'Mark II walkers are four small blocks tall, mine four small cells per step, and fire faster.',
     "The ship's laser destroys blocks and deals 3 damage per second for 5 seconds.",
     "The ship's laser tracks slightly slower than the player.",
   ];
@@ -526,6 +539,14 @@
 
   function cellPX(cx) {
     return cx * TILE + TILE / 2;
+  }
+
+  function targetCenterPixel(target) {
+    const size = target.size || 1;
+    return {
+      x: (target.x + size / 2) * TILE,
+      y: (target.y + size / 2) * TILE,
+    };
   }
 
   function colsForLevel(number) {
@@ -842,7 +863,15 @@
 
   function allTargetsReachable(tiles, targets, cols) {
     const seen = bfsReach(tiles, cols);
-    return targets.every((t) => seen[t.y][t.x]);
+    return targets.every((t) => {
+      const size = t.size || 1;
+      for (let dy = 0; dy < size; dy++) {
+        for (let dx = 0; dx < size; dx++) {
+          if (!seen[t.y + dy][t.x + dx]) return false;
+        }
+      }
+      return true;
+    });
   }
 
   function buildLevel(number) {
@@ -852,7 +881,8 @@
     const cycle = Math.floor((number - 1) / HOUSE_STYLES.length);
     const base = HOUSE_STYLES[styleIndex];
     const targetCount = TARGET_COUNTS[Math.min(number - 1, TARGET_COUNTS.length - 1)];
-    const width = Math.min(9, base.width + (cycle > 0 ? 1 : 0));
+    const widthOld = Math.min(9, base.width + (cycle > 0 ? 1 : 0));
+    const width = widthOld * 2;
     const houseLeft = cols - HOUSE_END_MARGIN - width;
     const houseRight = houseLeft + width - 1;
     const floors = base.floors;
@@ -875,21 +905,34 @@
     const items = Array.from({ length: ROWS }, () => new Array(cols).fill(null));
     dug[START_ROW][START_COL] = true;
 
-    // One weak spot per house, centered under the footprint.
-    const usableCols = [];
-    for (let x = houseLeft + 1; x <= houseRight - 1; x++) usableCols.push(x);
-    const targetCols = [];
+    // One weak spot per house, centered under the footprint. Each former
+    // block is now a 2x2 cluster of smaller weak cells, so the old physical
+    // spot size is preserved.
+    const oldHouseLeft = houseLeft / 2;
+    const usableColsOld = [];
+    for (let x = oldHouseLeft + 1; x <= oldHouseLeft + widthOld - 2; x++) usableColsOld.push(x);
+    const targetColsOld = [];
     if (targetCount === 1) {
-      targetCols.push(usableCols[Math.floor((usableCols.length - 1) / 2)]);
+      targetColsOld.push(usableColsOld[Math.floor((usableColsOld.length - 1) / 2)]);
     } else {
       for (let i = 0; i < targetCount; i++) {
-        const idx = Math.round((i * (usableCols.length - 1)) / Math.max(1, targetCount - 1));
-        targetCols.push(usableCols[idx]);
+        const idx = Math.round((i * (usableColsOld.length - 1)) / Math.max(1, targetCount - 1));
+        targetColsOld.push(usableColsOld[idx]);
       }
     }
     const rows = TARGET_ROWS[targetCount];
-    const targets = targetCols.map((x, i) => ({ x, y: rows[i], planted: false, index: i }));
-    for (const t of targets) tiles[t.y][t.x] = 'weak';
+    const targets = targetColsOld.map((oldCol, i) => ({
+      x: oldCol * 2,
+      y: rows[i],
+      size: TARGET_SIZE,
+      planted: false,
+      index: i,
+    }));
+    for (const t of targets) {
+      for (let dy = 0; dy < t.size; dy++) {
+        for (let dx = 0; dx < t.size; dx++) tiles[t.y + dy][t.x + dx] = 'weak';
+      }
+    }
     const hasBackwardDoor = number >= DOOR_MIN_LEVEL;
     function inBackwardDoorZone(x, y) {
       return hasBackwardDoor
@@ -904,16 +947,17 @@
 
     // Rocks: placed in small clusters across the full crossing. Reachability is
     // validated once per layout attempt instead of on every single cluster.
-    const rockBudget = Math.min(6000, Math.round((9 + number * 3 + cycle * 3) * (cols / 24)));
+    const rockBudget = Math.min(12000, Math.round((9 + number * 3 + cycle * 3) * (cols / 12)));
 
     function rockAllowed(x, y) {
-      if (x < 0 || x >= cols || y < GROUND_ROW + 2 || y >= ROWS) return false;
+      if (x < 0 || x >= cols || y < GROUND_ROW + 4 || y >= ROWS) return false;
       if (tiles[y][x] !== 'dirt') return false;
-      if (x <= START_COL + 2 && y <= 8) return false;
-      // Houses 06+ keep a clear two-block shaft down to the backward door.
+      if (x <= START_COL + 4 && y <= 16) return false;
+      // Houses 06+ keep a clear four-block shaft down to the backward door.
       if (inBackwardDoorShaft(x, y)) return false;
       for (const t of targets) {
-        if (Math.abs(t.x - x) + Math.abs(t.y - y) <= 1) return false;
+        const size = t.size || 1;
+        if (x >= t.x - 1 && x < t.x + size + 1 && y >= t.y - 1 && y < t.y + size + 1) return false;
       }
       return true;
     }
@@ -926,7 +970,7 @@
       while (placedRocks < rockBudget && attempts < maxAttempts) {
         attempts++;
         const sx = Math.floor(rng() * cols);
-        const sy = GROUND_ROW + 2 + Math.floor(rng() * (ROWS - GROUND_ROW - 2));
+        const sy = GROUND_ROW + 4 + Math.floor(rng() * (ROWS - GROUND_ROW - 4));
         if (!rockAllowed(sx, sy)) continue;
         const clusterSize = 1 + (rng() < 0.46 ? 1 : 0) + (rng() < 0.2 ? 1 : 0);
         const added = [];
@@ -967,13 +1011,13 @@
     // player spends two mining ticks on one; placement never cuts off a target.
     const pipes = [];
     if (number >= PIPE_MIN_LEVEL) {
-      const desiredPipeCount = Math.min(6, Math.max(2, Math.round(cols / 250)));
-      const pipeSizes = [2, 3, 2, 3, 2, 3];
-      const minPipeX = Math.max(12, START_COL + 10);
+      const desiredPipeCount = Math.min(6, Math.max(2, Math.round(cols / 500)));
+      const pipeSizes = [4, 6, 4, 6, 4, 6];
+      const minPipeX = Math.max(24, START_COL + 20);
       for (let i = 0; i < desiredPipeCount; i++) {
         const size = pipeSizes[i % pipeSizes.length];
-        const maxPipeX = Math.min(cols - size, houseLeft - size - 2);
-        const minPipeY = GROUND_ROW + 2;
+        const maxPipeX = Math.min(cols - size, houseLeft - size - 4);
+        const minPipeY = GROUND_ROW + 4;
         const maxPipeY = ROWS - size;
         const spanX = maxPipeX - minPipeX + 1;
         const spanY = maxPipeY - minPipeY + 1;
@@ -1021,9 +1065,12 @@
       for (let x = 0; x < cols; x++) {
         if (!reachable[y][x] || tiles[y][x] !== 'dirt') continue;
         if (x === START_COL && y === START_ROW) continue;
-        if (Math.abs(x - START_COL) <= 1 && Math.abs(y - START_ROW) <= 1) continue;
+        if (Math.abs(x - START_COL) <= 2 && Math.abs(y - START_ROW) <= 2) continue;
         if (inBackwardDoorZone(x, y)) continue;
-        if (targets.some((t) => Math.abs(t.x - x) + Math.abs(t.y - y) <= 1)) continue;
+        if (targets.some((t) => {
+          const size = t.size || 1;
+          return x >= t.x - 1 && x < t.x + size + 1 && y >= t.y - 1 && y < t.y + size + 1;
+        })) continue;
         lootCandidates.push([x, y]);
       }
     }
@@ -1047,12 +1094,18 @@
     }
     const totalItems = goldCount + gemCount;
 
-    const targetLookup = new Map(targets.map((t) => [cellKey(t.x, t.y), t.index]));
+    const targetLookup = new Map();
+    for (const t of targets) {
+      const size = t.size || 1;
+      for (let dy = 0; dy < size; dy++) {
+        for (let dx = 0; dx < size; dx++) targetLookup.set(cellKey(t.x + dx, t.y + dy), t.index);
+      }
+    }
 
     // Cameras sit on the surface from level 2 onward, well clear of the house.
     const cameras = [];
     if (number > 1) {
-      for (let col = CAMERA_FIRST_COL; col < cols - 30; col += CAMERA_SPACING) {
+      for (let col = CAMERA_FIRST_COL; col < cols - 60; col += CAMERA_SPACING) {
         if (col >= houseLeft - CAMERA_HOUSE_CLEARANCE) continue;
         cameras.push({ col, progress: 0, scanning: false, destroyed: false });
       }
@@ -1064,7 +1117,7 @@
     // the player mines the sensor's block.
     const sensors = [];
     if (number >= PIPE_MIN_LEVEL) {
-      for (let col = SENSOR_FIRST_COL; col < cols - 30; col += CAMERA_SPACING) {
+      for (let col = SENSOR_FIRST_COL; col < cols - 60; col += CAMERA_SPACING) {
         if (col >= houseLeft - SENSOR_HOUSE_CLEARANCE) continue;
         // Keep the two scan bands apart: a camera and a sensor never share a
         // horizontal band, so the pair cannot form a full-height alarm wall.
@@ -1079,14 +1132,14 @@
     }
 
     // One hidden dungeon door per house from house 6 onward. The backward door
-    // sits at the far end of the new 10-block back area. A reserved two-column
-    // shaft keeps the way down free of rock; the door still stays invisible
+    // sits at the far end of the new 20-small-block back area. A reserved
+    // four-column shaft keeps the way down free of rock; the door stays invisible
     // until the player digs its cells out.
     const doors = [];
     if (number >= DOOR_MIN_LEVEL) {
       const reachable = bfsReach(tiles, cols);
       const doorFitsAt = (x, y) => {
-        if (x < 1 || x + DOOR_SIZE > cols) return false;
+        if (x < 2 || x + DOOR_SIZE > cols) return false;
         if (x > houseLeft - DOOR_HOUSE_CLEARANCE - DOOR_SIZE) return false;
         if (y < ROWS - DOOR_BOTTOM_LAYERS || y + DOOR_SIZE > ROWS) return false;
         for (let dy = 0; dy < DOOR_SIZE; dy++) {
@@ -1094,7 +1147,10 @@
             const cx = x + dx;
             const cy = y + dy;
             if (tiles[cy][cx] !== 'dirt' || !reachable[cy][cx] || items[cy][cx]) return false;
-            if (targets.some((t) => t.x === cx && t.y === cy)) return false;
+            if (targets.some((t) => {
+              const size = t.size || 1;
+              return cx >= t.x && cx < t.x + size && cy >= t.y && cy < t.y + size;
+            })) return false;
             if (sensors.some((s) => s.col === cx && s.row === cy)) return false;
           }
         }
@@ -1109,7 +1165,7 @@
         const candidates = [];
         const maxX = houseLeft - DOOR_HOUSE_CLEARANCE - DOOR_SIZE;
         for (let y = ROWS - DOOR_BOTTOM_LAYERS; y <= ROWS - DOOR_SIZE; y++) {
-          for (let x = 1; x <= maxX; x++) {
+          for (let x = 2; x <= maxX; x++) {
             if (doorFitsAt(x, y)) candidates.push([x, y]);
           }
         }
@@ -2470,8 +2526,9 @@
     if (!currentLevel) return false;
     for (const t of currentLevel.targets) {
       if (!t.planted) continue;
-      const dx = px - cellPX(t.x);
-      const dy = py - cellPX(t.y);
+      const center = targetCenterPixel(t);
+      const dx = px - center.x;
+      const dy = py - center.y;
       if (dx * dx + dy * dy <= BLAST_RADIUS_PX * BLAST_RADIUS_PX) return true;
     }
     return false;
@@ -2492,7 +2549,7 @@
       minTY = Math.min(minTY, target.y);
       maxTY = Math.max(maxTY, target.y);
     }
-    const pad = 6;
+    const pad = 12;
     const x0 = Math.max(0, minTX - pad);
     const x1 = Math.min(currentLevel.cols - 1, maxTX + pad);
     const y0 = Math.max(GROUND_ROW, minTY - pad);
@@ -2525,8 +2582,9 @@
     if (!currentLevel || currentLevel.houseDestroyed) return;
     for (const target of currentLevel.targets) {
       if (target.planted) continue;
-      const cx = cellPX(target.x);
-      const cy = cellPX(target.y);
+      const center = targetCenterPixel(target);
+      const cx = center.x;
+      const cy = center.y;
       const pulse = 0.5 + 0.5 * Math.sin(t * 3.3 + target.index * 1.2);
 
       ctx.save();
@@ -2689,8 +2747,9 @@
     if (!currentLevel || currentLevel.houseDestroyed) return;
     for (const target of currentLevel.targets) {
       if (!target.planted) continue;
-      const cx = cellPX(target.x);
-      const cy = cellPX(target.y) + 5;
+      const center = targetCenterPixel(target);
+      const cx = center.x;
+      const cy = center.y + 5;
       const blink = 0.5 + 0.5 * Math.sin(t * (state === 'fuse' ? 20 : 6) + target.index * 1.7);
 
       ctx.save();
@@ -2931,6 +2990,7 @@
 
     ctx.save();
     ctx.translate(pp.x + jitter, pp.y);
+    ctx.scale(PLAYER_SCALE_X, PLAYER_SCALE_Y);
 
     if (dirtyWaterBlocks > 0) {
       // Murky drips clinging to the worker while the dirty-water debuff lasts.
@@ -7342,8 +7402,9 @@
     const target = currentLevel.targets[idx];
     target.planted = true;
     plantedCount++;
-    const px = cellPX(target.x);
-    const py = cellPX(target.y);
+    const center = targetCenterPixel(target);
+    const px = center.x;
+    const py = center.y;
     score += 50;
     addFloater('+50', px, py - 20, '#ffd166', 16, 0.9);
     sparkBurst(px, py - 2, '#ffd166', 10);
@@ -7417,7 +7478,8 @@
     spawnHousePieces();
 
     for (const target of currentLevel.targets) {
-      spawnExplosion(cellPX(target.x), cellPX(target.y), target.index);
+      const center = targetCenterPixel(target);
+      spawnExplosion(center.x, center.y, target.index);
     }
     for (let i = 0; i < 3; i++) {
       const px = currentLevel.houseX0 + currentLevel.houseWidth * TILE * (0.2 + 0.3 * i);
@@ -7909,7 +7971,7 @@
     }
     for (const mech of mechaUnits) {
       if (!mech.alive) continue;
-      consider('mecha', mech, cellPX(mech.x + 1), cellPX(mech.y + 1), SMG_HIT_RADIUS + TILE);
+      consider('mecha', mech, cellPX(mech.x + mech.size / 2), cellPX(mech.y + mech.size / 2), SMG_HIT_RADIUS + (WALKER_SIZE * TILE) / 2);
     }
     for (const car of policeCars) {
       if (!car || car.exploded || car.kind !== 'swat' || !(car.hp > 0)) continue;
@@ -8154,9 +8216,9 @@
     }
     for (const mech of mechaUnits) {
       if (!mech.alive) continue;
-      const cx = cellPX(mech.x + 1);
-      const cy = cellPX(mech.y + 1);
-      if (!inCone(cx, cy, TILE) || !houseShovelLineClear(pp.x, pp.y, cx, cy)) continue;
+      const cx = cellPX(mech.x + mech.size / 2);
+      const cy = cellPX(mech.y + mech.size / 2);
+      if (!inCone(cx, cy, (WALKER_SIZE * TILE) / 2) || !houseShovelLineClear(pp.x, pp.y, cx, cy)) continue;
       damageMechaUnit(mech, HOUSE_SHOVEL_DAMAGE);
       hits++;
     }
@@ -8438,9 +8500,9 @@
     policeFinalWaveActive = false;
     finalEvent = null;
     nextCopId = 0;
-    const first = clamp(player.cx - 9, 0, mapCols() - 1);
-    let second = clamp(player.cx - 13, 0, mapCols() - 1);
-    if (second === first) second = clamp(first + 2, 0, mapCols() - 1);
+    const first = clamp(player.cx - 18, 0, mapCols() - 1);
+    let second = clamp(player.cx - 26, 0, mapCols() - 1);
+    if (second === first) second = clamp(first + 4, 0, mapCols() - 1);
     policeUnits = [];
     makeCop(first, 0.35);
     makeCop(second, 0.5);
@@ -8465,7 +8527,7 @@
     if (col < 0 || col >= mapCols()) return true;
     if (player && player.cx === col) return true;
     if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
-    if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
+    if (policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 2)) return true;
     if (currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed && cam.col === col)) return true;
     if (currentLevel.sensors && currentLevel.sensors.some((sensor) => !sensor.destroyed && sensor.col === col)) return true;
     if (currentLevel.tiles[GROUND_ROW][col] === 'rock') return true;
@@ -8474,10 +8536,10 @@
 
   function chooseCopSpawnColumn(wave) {
     if (!player) return 0;
-    const offset = 9 + Math.floor((wave - POLICE_CAR_FIRST_WAVE) / 2) * 4;
+    const offset = 18 + Math.floor((wave - POLICE_CAR_FIRST_WAVE) / 2) * 8;
     const side = wave % 2 === 0 ? 1 : -1;
     const base = clamp(player.cx + side * offset, 0, mapCols() - 1);
-    for (let d = 0; d < 80; d++) {
+    for (let d = 0; d < 160; d++) {
       const candidates = d === 0 ? [base] : [base + d, base - d];
       for (const col of candidates) {
         if (!copSpawnBlocked(col)) return col;
@@ -8489,9 +8551,9 @@
   function carParkingBlocked(col, strict, allowHouse = false, ignoreCars = false) {
     if (col < 0 || col >= mapCols()) return true;
     if (player && player.cx === col) return true;
-    if (!allowHouse && col >= currentLevel.houseLeft - 1 && col <= currentLevel.houseRight + 1) return true;
+    if (!allowHouse && col >= currentLevel.houseLeft - 2 && col <= currentLevel.houseRight + 2) return true;
     if (policeUnits.some((cop) => cop.x === col && cop.y === GROUND_ROW)) return true;
-    if (!ignoreCars && policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 1)) return true;
+    if (!ignoreCars && policeCars.some((car) => !car.exploded && Math.abs(car.col - col) <= 2)) return true;
     if (currentLevel.cameras && currentLevel.cameras.some((cam) => !cam.destroyed && cam.col === col)) return true;
     if (currentLevel.sensors && currentLevel.sensors.some((sensor) => !sensor.destroyed && sensor.col === col)) return true;
     if (strict) {
@@ -8570,7 +8632,7 @@
   }
 
   function chooseCarSummonColumn(car) {
-    for (let d = 1; d <= 12; d++) {
+    for (let d = 1; d <= 24; d++) {
       for (const col of [car.col + d, car.col - d]) {
         if (col < 0 || col >= mapCols()) continue;
         if (!copSpawnBlocked(col)) return col;
@@ -8616,7 +8678,7 @@
 
   function spawnWalkerMecha(mark = 1, col = null, row = GROUND_ROW) {
     if (!currentLevel || !player) return null;
-    let x = Number.isFinite(col) ? Math.round(col) : player.cx - 14;
+    let x = Number.isFinite(col) ? Math.round(col) : player.cx - 28;
     x = clamp(x, 0, Math.max(0, mapCols() - WALKER_SIZE));
     const y = clamp(Number.isFinite(Number(row)) ? Math.round(Number(row)) : GROUND_ROW, GROUND_ROW, ROWS - WALKER_SIZE);
     const hp = mark >= 2 ? WALKER_MARK2_HP : WALKER_MARK1_HP;
@@ -8648,8 +8710,8 @@
     const pp = playerPixel();
     const targetX = pp.x;
     const targetY = pp.y - 4;
-    const originX = (mech.x + 1) * TILE;
-    const originY = (mech.y + 1) * TILE;
+    const originX = (mech.x + mech.size / 2) * TILE;
+    const originY = (mech.y + mech.size / 2) * TILE;
     const distance = Math.hypot(targetX - originX, targetY - originY);
     if (distance < 1) return true;
     const steps = Math.max(1, Math.ceil(distance / 2));
@@ -8669,10 +8731,13 @@
     if (!currentLevel || !player) return false;
     const nx = mech.x + dirX;
     const ny = mech.y + dirY;
-    if (nx < 0 || nx + 1 >= mapCols() || ny < GROUND_ROW || ny + 1 >= ROWS) return false;
-    const leading = dirX !== 0
-      ? [[nx, ny], [nx, ny + 1]]
-      : [[nx, ny], [nx + 1, ny]];
+    if (nx < 0 || nx + mech.size > mapCols() || ny < GROUND_ROW || ny + mech.size > ROWS) return false;
+    const leading = [];
+    if (dirX !== 0) {
+      for (let dy = 0; dy < mech.size; dy++) leading.push([nx, ny + dy]);
+    } else {
+      for (let dx = 0; dx < mech.size; dx++) leading.push([nx + dx, ny]);
+    }
     for (const [x, y] of leading) {
       if (!isUnderground(x, y)) return false;
       if (pipeAtCell(x, y)) return false;
@@ -8698,8 +8763,8 @@
         && player.cy >= mech.y && player.cy < mech.y + mech.size;
       if (mech.moveTimer <= 0 && !playerInFootprint) {
         mech.moveTimer = WALKER_MOVE_INTERVAL;
-        const centerX = mech.x + 1;
-        const centerY = mech.y + 1;
+        const centerX = mech.x + mech.size / 2;
+        const centerY = mech.y + mech.size / 2;
         const dx = player.cx - centerX;
         const dy = player.cy - centerY;
         const horizontal = Math.abs(dx) >= Math.abs(dy);
@@ -8713,12 +8778,12 @@
       }
       mech.fireTimer -= dt;
       if (mech.fireTimer <= 0) {
-        const dx = player.cx - (mech.x + 1);
-        const dy = player.cy - (mech.y + 1);
+        const dx = player.cx - (mech.x + mech.size / 2);
+        const dy = player.cy - (mech.y + mech.size / 2);
         const dist = Math.hypot(dx, dy);
         if (dist <= WALKER_FIRE_RANGE && walkerHasSight(mech)) {
-          const shotX = cellPX(mech.x + 1);
-          const shotY = cellPX(mech.y + 1) - 8;
+          const shotX = cellPX(mech.x + mech.size / 2);
+          const shotY = cellPX(mech.y + mech.size / 2) - 8;
           firePoliceShot(shotX, shotY);
           mech.muzzleFlash = 0.12;
           mech.fireTimer = mech.mark >= 2 ? WALKER_MARK2_FIRE_INTERVAL : WALKER_MARK1_FIRE_INTERVAL;
@@ -8732,7 +8797,7 @@
   function damageMechaUnit(mech, amount = SMG_DAMAGE) {
     if (!mech || !mech.alive) return;
     mech.hp = Math.max(0, mech.hp - amount);
-    const px = cellPX(mech.x + 1);
+    const px = cellPX(mech.x + mech.size / 2);
     const py = cellPX(mech.y) + 18;
     if (mech.hp > 0) {
       sparkBurst(px, py, '#b5f0ff', 4);
@@ -8904,8 +8969,8 @@
     if (f.moveIndex < 1 && f.time >= SHIP_MOVE1_AT) {
       f.moveIndex = 1;
       f.mechaSpawned = true;
-      const sideCandidates = [player.cx - 14, player.cx + 14, player.cx - 20, player.cx + 20];
-      const spawnRow = clamp(player.cy - 1, GROUND_ROW, ROWS - WALKER_SIZE);
+      const sideCandidates = [player.cx - 28, player.cx + 28, player.cx - 40, player.cx + 40];
+      const spawnRow = clamp(player.cy - 2, GROUND_ROW, ROWS - WALKER_SIZE);
       let spawnCol = null;
       for (const raw of sideCandidates) {
         const candidate = clamp(Math.round(raw), 0, Math.max(0, mapCols() - WALKER_SIZE));
@@ -8915,7 +8980,7 @@
       }
       spawnWalkerMecha(
         2,
-        spawnCol === null ? player.cx + 14 : spawnCol,
+        spawnCol === null ? player.cx + 28 : spawnCol,
         spawnRow
       );
       showToast('Ship move 1 — Mark II walker deployed!', 2300);
@@ -9602,7 +9667,7 @@
       ctx.fillStyle = 'rgba(255, 205, 64, 0.085)';
       ctx.strokeStyle = 'rgba(255, 225, 112, 0.2)';
       drawBand(sensor, SENSOR_SUSPICION_RADIUS, SENSOR_START_ROW, SENSOR_SUSPICION_END_ROW);
-      // Inner pulse lane (rows 10-16, radius 4): brighter and two blocks smaller.
+      // Inner pulse lane (rows 20-33, radius 8): brighter and four small blocks smaller.
       ctx.fillStyle = 'rgba(255, 205, 64, 0.17)';
       ctx.strokeStyle = 'rgba(255, 225, 112, 0.42)';
       drawBand(sensor, SENSOR_PULSE_RADIUS, SENSOR_PULSE_START_ROW, SENSOR_PULSE_END_ROW);
@@ -10542,9 +10607,9 @@
 
   function drawWalkerMecha(mech, t) {
     if (!mech || !mech.alive) return;
-    const cx = cellPX(mech.x + 1);
-    const cy = cellPX(mech.y + 1);
-    const face = player && player.cx < mech.x + 1 ? -1 : 1;
+    const cx = cellPX(mech.x + mech.size / 2);
+    const cy = cellPX(mech.y + mech.size / 2);
+    const face = player && player.cx < mech.x + mech.size / 2 ? -1 : 1;
     const bob = Math.sin(t * 4.2 + mech.id * 1.4) * 1.2;
     const second = mech.mark >= 2;
     const armor = second ? '#5c7fa7' : '#5bb6cf';
@@ -10899,6 +10964,15 @@
           worldW: mapWidth(),
           worldH: H,
           timings: {
+            tileSize: TILE,
+            gridCols: COLS,
+            gridRows: ROWS,
+            groundRow: GROUND_ROW,
+            playerWidthBlocks: PLAYER_WIDTH_BLOCKS,
+            playerHeightBlocks: PLAYER_HEIGHT_BLOCKS,
+            playerSpriteWidthPx: 26.8 * PLAYER_SCALE_X,
+            playerSpriteHeightPx: 36 * PLAYER_SCALE_Y,
+            targetSize: TARGET_SIZE,
             walk: WALK_TIME,
             dig: DIG_TIME,
             copDig: COP_DIG_TIME,
@@ -11023,7 +11097,7 @@
             pipeHit: !!player.pipeHit,
             rockHit: player.rockHit ? { x: player.rockHit.x, y: player.rockHit.y } : null,
           } : null,
-          targets: currentLevel ? currentLevel.targets.map((t) => ({ x: t.x, y: t.y, planted: t.planted })) : [],
+          targets: currentLevel ? currentLevel.targets.map((t) => ({ x: t.x, y: t.y, size: t.size || 1, planted: t.planted })) : [],
           planted: plantedCount,
           score,
           best,
@@ -11330,7 +11404,7 @@
         if (!currentLevel || !player) return null;
         const x = Number.isFinite(Number(col))
           ? Math.round(Number(col))
-          : clamp(player.cx + 4, 0, mapCols() - 1);
+          : clamp(player.cx + 8, 0, mapCols() - 1);
         return makeCop(x, 0.25, true).id;
       },
       hitSwatVan(index = 0, amount = 1) {
